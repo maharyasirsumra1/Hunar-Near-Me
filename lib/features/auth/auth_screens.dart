@@ -954,20 +954,41 @@ class _LoginState extends ConsumerState<LoginScreen> {
                 trailing: Icons.arrow_forward,
                 loading: _busy,
                 onPressed: _login),
-            const SizedBox(height: 16),
-            Row(children: [
-              Expanded(
-                  child: OutlineButtonX(
-                      label: 'Customer',
-                      icon: Icons.person_outline,
-                      onPressed: () => context.push('/choose-service'))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: OutlineButtonX(
-                      label: 'Worker',
-                      icon: Icons.engineering_outlined,
-                      onPressed: () => context.push('/signup/worker'))),
-            ]),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('New to Hunar?',
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 3),
+                  const Text('Create an account to find or offer services.',
+                      style: TextStyle(
+                          fontSize: 12.5, color: AppColors.textSecondary)),
+                  const SizedBox(height: 12),
+                  Row(children: [
+                    Expanded(
+                        child: OutlineButtonX(
+                            label: 'Customer',
+                            icon: Icons.person_outline,
+                            onPressed: () => context.push('/choose-service'))),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: OutlineButtonX(
+                            label: 'Worker',
+                            icon: Icons.engineering_outlined,
+                            onPressed: () => context.push('/signup/worker'))),
+                  ]),
+                ],
+              ),
+            ),
             // Private Admin build only (const-guarded, v5.1.2).
             if (kAdminBuild) ...[
               const SizedBox(height: 18),

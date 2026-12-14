@@ -576,6 +576,7 @@ void main() {
       await tester
           .pumpWidget(h.scope(MaterialApp.router(routerConfig: router())));
       await tester.pumpAndSettle();
+      expect(find.text('New to Hunar?'), findsOneWidget);
       var fields = find.byType(TextFormField);
       await tester.enterText(fields.at(0), 'user@example.com');
       await tester.enterText(fields.at(1), 'secret123');
