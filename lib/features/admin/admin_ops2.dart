@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -438,8 +439,9 @@ class _AdminAccountsState extends State<AdminAccountsScreen> {
     if (!adminBackendReady) {
       setState(() {
         _admins = [];
-        _loadFailed = true;
+        _loadFailed = false;
         _loading = false;
+        _error = null;
       });
       return;
     }
@@ -460,6 +462,15 @@ class _AdminAccountsState extends State<AdminAccountsScreen> {
         _error = null;
       });
     } on AdminCallException catch (e) {
+      // Spark plan: adminListAccounts is not deployed, so the call
+      // fails (internal/not-found). Fall back to a rules-gated
+      // Firestore read instead of showing an internal error.
+      if (e.code == 'internal' ||
+          e.code == 'not-found' ||
+          e.code == 'unavailable') {
+        await _loadDirect();
+        return;
+      }
       if (!mounted) return;
       setState(() {
         _admins = [];
@@ -468,6 +479,54 @@ class _AdminAccountsState extends State<AdminAccountsScreen> {
         _error = e.message;
       });
     }
+  }
+
+  /// Direct Firestore fallback (no Cloud Functions): the signed-in
+  /// admin from their ID-token claims, plus any user documents that
+  /// carry admin markers. Rules only let an admin read these.
+  Future<void> _loadDirect() async {
+    final byUid = <String, Map<String, dynamic>>{};
+    final me = FirebaseAuth.instance.currentUser;
+    if (me != null && (AdminSession.role ?? '').isNotEmpty) {
+      byUid[me.uid] = {
+        'uid': me.uid,
+        'email': AdminSession.email ?? me.email ?? '',
+        'role': AdminSession.role,
+        'modules': AdminSession.modules,
+        'disabled': false,
+      };
+    }
+    try {
+      final snap =
+          await FirebaseFirestore.instance.collection('users').limit(200).get();
+      for (final d in snap.docs) {
+        final m = d.data();
+        final roles = m['roles'];
+        final isAdminDoc = m['isAdmin'] == true ||
+            (m['adminRole'] is String &&
+                (m['adminRole'] as String).isNotEmpty) ||
+            (roles is List &&
+                (roles.contains('admin') || roles.contains('superAdmin')));
+        if (!isAdminDoc) continue;
+        byUid[d.id] = {
+          'uid': d.id,
+          'email': m['email'] ?? '',
+          'role': m['adminRole'] ?? 'admin',
+          'modules': m['adminModules'] is List ? m['adminModules'] : const [],
+          'disabled': m['status'] == 'suspended',
+        };
+      }
+    } catch (_) {
+      // Keep the claims-derived entry; never surface an internal error.
+    }
+    if (!mounted) return;
+    setState(() {
+      _admins = byUid.values.toList();
+      _truncated = false;
+      _loadFailed = false;
+      _loading = false;
+      _error = null;
+    });
   }
 
   Future<void> _create() async {
