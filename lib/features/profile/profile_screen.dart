@@ -476,8 +476,8 @@ class HelpScreen extends StatelessWidget {
             leading: Icon(Icons.verified_outlined, color: AppColors.primary),
             title: Text('How do I verify my account?'),
             subtitle: Text(
-                'Use an e-mail verification link or a mobile OTP — whichever '
-                'you prefer. You can link the other method later from Profile.'),
+                'Verify with the OTP code sent to your e-mail, or sign in with '
+                'Google. You can add a mobile number later from Profile.'),
           )),
           const Card(
               child: ListTile(

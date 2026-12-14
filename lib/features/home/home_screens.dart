@@ -504,11 +504,8 @@ class HomeScreen extends ConsumerWidget {
             ],
           ),
         ),
-        // Real Firestore workers are always primary. When there are none,
-        // the real empty/offline state comes first with real actions, and
-        // demo workers follow in their own labelled section below — never
-        // mixed into the real list and never presented as the live list
-        // (v5.1.8).
+        // Only officially registered workers are listed; when there are
+        // none, a clean empty state with real actions is shown.
         workers.when(
           loading: () => const Padding(
               padding: EdgeInsets.all(24),
