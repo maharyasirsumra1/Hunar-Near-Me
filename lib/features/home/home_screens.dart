@@ -21,11 +21,17 @@ class WorkerCard extends StatelessWidget {
   final VoidCallback? onRequest;
   @override
   Widget build(BuildContext context) => Card(
+        elevation: 0.5,
+        shadowColor: const Color(0x12000000),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: AppColors.border),
+        ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(18),
           onTap: onRequest ?? () => context.push('/worker-profile/${w.id}'),
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(14),
             child: Column(children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Stack(children: [
@@ -79,24 +85,43 @@ class WorkerCard extends StatelessWidget {
                       const SizedBox(height: 4),
                       Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 7,
+                          runSpacing: 4,
                           children: [
-                            const Icon(Icons.star,
-                                size: 14, color: AppColors.accent),
-                            const SizedBox(width: 3),
-                            Text(w.rating.toStringAsFixed(1),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF5E5),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.star,
+                                        size: 13, color: AppColors.accent),
+                                    const SizedBox(width: 3),
+                                    Text(w.rating.toStringAsFixed(1),
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12)),
+                                  ]),
+                            ),
+                            Text(
+                                '${w.reviewCount} ${w.reviewCount == 1 ? 'review' : 'reviews'}',
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12.5)),
-                            Text('  (${w.reviewCount} reviews)',
-                                style: const TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 11.5,
                                     color: AppColors.textSecondary)),
                             if (w.distanceKm != null)
-                              Text(
-                                  '  •  ~${w.distanceKm!.toStringAsFixed(1)} km',
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      color: AppColors.textSecondary)),
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                                const Icon(Icons.near_me_outlined,
+                                    size: 13, color: AppColors.textSecondary),
+                                const SizedBox(width: 3),
+                                Text('~${w.distanceKm!.toStringAsFixed(1)} km',
+                                    style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AppColors.textSecondary)),
+                              ]),
                           ]),
                     ])),
               ]),
@@ -115,13 +140,26 @@ class WorkerCard extends StatelessWidget {
                                 ? AppColors.tint
                                 : const Color(0xFFF3F4F6),
                             borderRadius: BorderRadius.circular(10)),
-                        child: Text(w.available ? 'Available now' : 'Busy',
-                            style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: w.available
-                                    ? AppColors.primaryPressed
-                                    : AppColors.textSecondary))),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: w.available
+                                  ? const Color(0xFF1FA45F)
+                                  : AppColors.textSecondary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(w.available ? 'Available now' : 'Busy',
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: w.available
+                                      ? AppColors.primaryPressed
+                                      : AppColors.textSecondary)),
+                        ])),
                     Text.rich(TextSpan(
                         text: 'Base fee ',
                         style: const TextStyle(
@@ -134,6 +172,16 @@ class WorkerCard extends StatelessWidget {
                                   fontWeight: FontWeight.w700,
                                   color: AppColors.primary))
                         ])),
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: AppColors.tint,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.arrow_forward_rounded,
+                          color: AppColors.primary, size: 17),
+                    ),
                   ]),
             ]),
           ),

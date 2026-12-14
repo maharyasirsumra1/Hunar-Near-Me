@@ -53,6 +53,8 @@ void main() {
           const ProviderScope(child: MaterialApp(home: HomeScreen())));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await tester.drag(find.byType(ListView), const Offset(0, -400));
+      await tester.pumpAndSettle();
       expect(find.text('Top rated near you'), findsOneWidget);
       expect(find.text('Bilal Hussain'), findsOneWidget);
       expect(find.text('Demo'), findsWidgets);
@@ -275,6 +277,28 @@ void main() {
   });
 
   group('goldens 360x740 (v5.1.5)', () {
+    testWidgets('worker card highlights rating and availability',
+        (tester) async {
+      _phoneSize(tester);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: IntrinsicHeight(child: WorkerCard(w: demoWorkers.first)),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('4.9'), findsOneWidget);
+      expect(find.text('Available now'), findsOneWidget);
+      expect(find.textContaining('Rs. 500'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await expectLater(find.byType(WorkerCard),
+          matchesGoldenFile('goldens/v515_worker_card_360.png'));
+    });
+
     testWidgets('home with workers', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(

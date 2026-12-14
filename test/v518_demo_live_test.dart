@@ -258,6 +258,9 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(find.text('Real Busy Worker'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
       expect(find.text('Real Busy Worker'), findsOneWidget);
       expect(find.text('Busy'), findsOneWidget);
       expect(find.text('Demo workers'), findsNothing);
