@@ -37,7 +37,7 @@ class WorkerNav extends StatelessWidget {
               '/worker/requests',
               '/worker/jobs',
               '/chats',
-              '/profile'
+              '/profile?mode=worker'
             ][i]),
             destinations: const [
               NavigationDestination(

@@ -162,15 +162,18 @@ String profileRoleLabel({
   bool isPrivilegedAccount = false,
   String? privilegedLabel,
 }) {
+  final held = roles.map((r) => '$r'.trim().toLowerCase()).toSet();
+  final m = mode?.trim().toLowerCase();
+  // Current mode wins over the account's admin claim (v5.1.12):
+  // customer mode reads Customer and worker mode reads Worker even
+  // for the owner account; only Admin mode/module reads Admin.
+  if (m == 'worker') return 'Worker';
+  if (m == 'customer') return 'Customer';
   if (isPrivilegedAccount &&
       privilegedLabel != null &&
       privilegedLabel.isNotEmpty) {
     return privilegedLabel;
   }
-  final held = roles.map((r) => '$r'.trim().toLowerCase()).toSet();
-  final m = mode?.trim().toLowerCase();
-  if (m == 'worker' && held.contains('worker')) return 'Worker';
-  if (m == 'customer' && held.contains('customer')) return 'Customer';
   if (held.contains('worker') && !held.contains('customer')) {
     return 'Worker';
   }

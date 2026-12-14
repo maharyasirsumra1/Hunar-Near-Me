@@ -23,7 +23,11 @@ import 'profile_extras.dart';
 /// Admin mode entry appears only when the account carries an admin custom
 /// claim (SRS FR-ADM-M1); normal users never see it.
 class ProfileScreen extends ConsumerStatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.mode = 'customer'});
+
+  /// Current mode ('customer' or 'worker'); the role chip follows
+  /// the mode, not the account's admin claim (v5.1.12).
+  final String mode;
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileState();
 }
@@ -99,7 +103,6 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
     // While the claim check is still running in the private build,
     // show no role yet instead of flashing the public profile role
     // ("customer") under the owner's name (v5.1.10).
-    final rolePending = kAdminBuild && (claims?.isLoading ?? false);
     {
       if (!_nameLoaded && m != null) {
         _name.text = m['name'] as String? ?? '';
@@ -112,7 +115,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
       // binary); otherwise customer mode / held roles decide.
       final roleLabel = profileRoleLabel(
         roles: roles,
-        mode: 'customer',
+        mode: widget.mode,
         isPrivilegedAccount: isAdmin,
         privilegedLabel: kAdminBuild ? 'Admin' : null,
       );
@@ -160,7 +163,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white70)),
                 const SizedBox(height: 8),
-                ProfileRoleChip(label: rolePending ? 'Account' : roleLabel),
+                ProfileRoleChip(label: roleLabel),
               ]),
             );
           },

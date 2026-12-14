@@ -239,7 +239,7 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(
           path: '/chat/:id',
           builder: (_, s) => ChatRoomScreen(chatId: s.pathParameters['id']!)),
-      GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
+      GoRoute(path: '/profile', builder: (_, state) => ProfileScreen(mode: state.uri.queryParameters['mode'] ?? 'customer')),
       GoRoute(
           path: '/edit-profile', builder: (_, __) => const EditProfileScreen()),
       GoRoute(

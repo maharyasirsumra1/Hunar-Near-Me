@@ -109,11 +109,27 @@ void main() {
   });
 
   group('v5.1.10 profile role label', () {
-    test('admin-claim account reads Admin, not customer', () {
+    test('role chip follows current mode, not admin claim', () {
       expect(
           profileRoleLabel(
             roles: ['customer'],
             mode: 'customer',
+            isPrivilegedAccount: true,
+            privilegedLabel: 'Admin',
+          ),
+          'Customer');
+      expect(
+          profileRoleLabel(
+            roles: ['worker'],
+            mode: 'worker',
+            isPrivilegedAccount: true,
+            privilegedLabel: 'Admin',
+          ),
+          'Worker');
+      expect(
+          profileRoleLabel(
+            roles: ['customer'],
+            mode: 'admin',
             isPrivilegedAccount: true,
             privilegedLabel: 'Admin',
           ),
@@ -124,7 +140,7 @@ void main() {
     test('worker mode and worker-only accounts read Worker', () {
       expect(profileRoleLabel(roles: ['customer', 'worker'], mode: 'worker'),
           'Worker');
-      expect(profileRoleLabel(roles: ['worker'], mode: 'customer'), 'Worker');
+      expect(profileRoleLabel(roles: ['worker'], mode: 'customer'), 'Customer');
       expect(profileRoleLabel(roles: ['worker']), 'Worker');
     });
 
