@@ -285,11 +285,11 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(children: [
-                          Material(
+                          const Material(
                             elevation: 4,
-                            shape: const CircleBorder(),
+                            shape: CircleBorder(),
                             color: Colors.white,
-                            child: const AppBackButton(fallback: '/home'),
+                            child: AppBackButton(fallback: '/home'),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -317,7 +317,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                                         borderSide: BorderSide.none),
                                     focusedBorder: OutlineInputBorder(
                                         borderRadius: BorderRadius.circular(28),
-                                        borderSide: BorderSide(
+                                        borderSide: const BorderSide(
                                             color: AppColors.primary,
                                             width: 1.6))),
                               ),
@@ -440,21 +440,81 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(children: [
-                      const Icon(Icons.place_outlined,
-                          color: AppColors.primary),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: Text(
-                              _loading
-                                  ? 'Finding address…'
-                                  : (_address.isEmpty
-                                      ? 'The pinned location will be saved. '
-                                          'Address not found.'
-                                      : _address),
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w700, fontSize: 15))),
-                    ]),
+                    Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: AppColors.tint,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(Icons.place_outlined,
+                                color: AppColors.primary, size: 21),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('SELECTED LOCATION',
+                                    style: TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.7)),
+                                const SizedBox(height: 3),
+                                Text(
+                                    _loading
+                                        ? 'Finding address…'
+                                        : (_address.isEmpty
+                                            ? 'The pinned location will be saved. '
+                                                'Address not found.'
+                                            : _address),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14)),
+                              ],
+                            ),
+                          ),
+                          if (!_loading) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: _verified
+                                    ? AppColors.tint
+                                    : const Color(0xFFFFF5E5),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _verified
+                                          ? Icons.verified_outlined
+                                          : Icons.info_outline,
+                                      size: 14,
+                                      color: _verified
+                                          ? AppColors.primary
+                                          : AppColors.warning,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(_verified ? 'Verified' : 'Unverified',
+                                        style: TextStyle(
+                                            color: _verified
+                                                ? AppColors.primaryPressed
+                                                : AppColors.warning,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700)),
+                                  ]),
+                            ),
+                          ],
+                        ]),
                     if (!_verified && !_loading)
                       const Padding(
                           padding: EdgeInsets.only(top: 4),

@@ -99,6 +99,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Search here — find a place'), findsOneWidget);
+    expect(find.text('SELECTED LOCATION'), findsOneWidget);
     expect(find.text('Confirm location'), findsOneWidget);
     expect(find.byIcon(Icons.location_on), findsWidgets);
     expect(tester.takeException(), isNull);
