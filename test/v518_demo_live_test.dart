@@ -316,6 +316,14 @@ void main() {
       await tester.tap(find.text('Bilal Hussain'));
       await tester.pumpAndSettle();
       expect(find.text('Chat (Demo)'), findsOneWidget);
+      expect(find.text('Send request'), findsOneWidget);
+      expect(
+          tester
+              .getSize(find.widgetWithText(FilledButton, 'Send request'))
+              .width,
+          greaterThan(tester
+              .getSize(find.widgetWithText(OutlinedButton, 'Chat (Demo)'))
+              .width));
       expect(tester.takeException(), isNull);
     });
   });

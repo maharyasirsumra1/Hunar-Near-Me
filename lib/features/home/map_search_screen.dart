@@ -198,21 +198,19 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                         Navigator.pop(sheetContext);
                         context.push('/worker-profile/${w.id}');
                       })),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: PrimaryButton(
-                      label: 'Send request',
-                      onPressed: () {
-                        Navigator.pop(sheetContext);
-                        ref.read(selectedCategoryProvider.notifier).state =
-                            w.service;
-                        ref.read(requestDraftProvider.notifier).state = ref
-                            .read(requestDraftProvider)
-                            .copyWith(
-                                category: w.service, targetWorkerId: w.id);
-                        context.push('/request/new');
-                      })),
             ]),
+            const SizedBox(height: 10),
+            PrimaryButton(
+                label: 'Send request',
+                trailing: Icons.arrow_forward_rounded,
+                onPressed: () {
+                  Navigator.pop(sheetContext);
+                  ref.read(selectedCategoryProvider.notifier).state = w.service;
+                  ref.read(requestDraftProvider.notifier).state = ref
+                      .read(requestDraftProvider)
+                      .copyWith(category: w.service, targetWorkerId: w.id);
+                  context.push('/request/new');
+                }),
           ]),
         ),
       ),
