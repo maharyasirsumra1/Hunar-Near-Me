@@ -5,18 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/app_config.dart';
 import 'core/branding.dart';
 import 'core/build_flags.dart';
-import 'core/demo/demo_store.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'core/data/notifications.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Restore on-phone demo state (accepted offers, chat messages) so demo
-  // actions survive an app restart (v5.1.1).
-  try {
-    await DemoStore.instance.ensureLoaded().timeout(const Duration(seconds: 3));
-  } catch (_) {
-    // Demo state is best-effort; never block app start on it.
+  if (!kIsWeb) {
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   }
   runApp(const ProviderScope(child: FirebaseBootstrap()));
 }

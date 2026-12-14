@@ -14,6 +14,7 @@ import '../../core/widgets/widgets.dart';
 import '../../core/app_config.dart';
 import '../../core/build_flags.dart';
 import 'auth_repository.dart';
+import 'google_sign_in.dart';
 import 'email_verification.dart';
 import 'phone_auth.dart';
 import 'profile_sync.dart';
@@ -301,7 +302,7 @@ class _SignupState extends State<SignupScreen> {
       _email = TextEditingController(),
       _pass = TextEditingController();
 
-  /// 0 = verify by e-mail link, 1 = verify by mobile SMS code.
+  /// 0 = verify by e-mail OTP code, 1 = verify by mobile SMS code.
   /// Both are first-class; the user chooses.
   int _method = 0;
   String? _trade;
@@ -341,8 +342,9 @@ class _SignupState extends State<SignupScreen> {
         trade: _trade,
         email: _email.text.trim().isEmpty ? null : _email.text.trim());
     if (_byEmail) {
-      // E-mail-first: create the account, mail the verification link,
-      // and create the profile only after the link is tapped.
+      // E-mail-first: create the account; the verify screen mails a
+      // 6-digit OTP code and the profile is created only after that
+      // code is verified.
       try {
         await ref.read(authRepoProvider).registerWithEmail(data);
         if (!mounted) return;
@@ -465,7 +467,7 @@ class _SignupState extends State<SignupScreen> {
                           (
                             Icons.email_outlined,
                             'Verify with Email',
-                            'Verification link by e-mail'
+                            '6-digit code by e-mail'
                           ),
                           (
                             Icons.phone_android,
@@ -477,7 +479,7 @@ class _SignupState extends State<SignupScreen> {
                       const SizedBox(height: 6),
                       Text(
                           _byEmail
-                              ? 'We will mail you a verification link. '
+                              ? 'We will mail you a 6-digit code. '
                                   'You can add your mobile number later.'
                               : 'We will send a 6-digit code by SMS. '
                                   'You can add your e-mail later.',
@@ -535,7 +537,7 @@ class _SignupState extends State<SignupScreen> {
                         const Padding(
                             padding: EdgeInsets.only(top: 4),
                             child: Text(
-                                'Optional: verify by e-mail link too, for '
+                                'Optional: verify by e-mail code too, for '
                                 'password reset by mail.',
                                 style: TextStyle(
                                     fontSize: 12,
@@ -597,6 +599,15 @@ class _SignupState extends State<SignupScreen> {
                     trailing: Icons.arrow_forward,
                     loading: _loading,
                     onPressed: () => _next(ref)),
+                const SizedBox(height: 10),
+                GoogleSignInButton(
+                    loading: _loading,
+                    onPressed: () => handleGoogleSignIn(context, ref,
+                            role: widget.role,
+                            name: _name.text,
+                            trade: _trade, setBusy: (b) {
+                          if (mounted) setState(() => _loading = b);
+                        })),
                 const SizedBox(height: 6),
                 const Text(
                     'By continuing, you agree to our Terms & Privacy Policy',
@@ -618,6 +629,7 @@ class OtpScreen extends ConsumerStatefulWidget {
 class _OtpState extends ConsumerState<OtpScreen> {
   final _code = TextEditingController();
   int _left = 60;
+  DateTime? _deadline;
   Timer? _t;
   bool _busy = false;
   @override
@@ -626,15 +638,22 @@ class _OtpState extends ConsumerState<OtpScreen> {
     _start();
   }
 
+  /// Deadline-based countdown: remaining seconds come from the wall
+  /// clock each tick, so a throttled background tab or missed tick
+  /// can never leave the timer stuck.
   void _start() {
+    _deadline = DateTime.now().add(const Duration(seconds: 60));
     _left = 60;
     _t?.cancel();
     _t = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_left == 0) {
+      if (!mounted) {
         t.cancel();
-      } else {
-        setState(() => _left--);
+        return;
       }
+      final secs = _deadline!.difference(DateTime.now()).inSeconds;
+      final next = secs <= 0 ? 0 : secs;
+      if (next != _left) setState(() => _left = next);
+      if (next == 0) t.cancel();
     });
   }
 
@@ -808,8 +827,8 @@ class _LoginState extends ConsumerState<LoginScreen> {
       }
       if (!mounted) return;
       // Resumable registration (v5.1.3): refresh the token (claims
-      // may be stale after a verification link tap) and retry any
-      // queued profile before deciding where to route.
+      // may be stale after a provider change) and retry any queued
+      // profile before deciding where to route.
       try {
         await repo.emailService.refreshIdToken();
         await repo.retryPendingProfile();
@@ -954,6 +973,13 @@ class _LoginState extends ConsumerState<LoginScreen> {
                 trailing: Icons.arrow_forward,
                 loading: _busy,
                 onPressed: _login),
+            const SizedBox(height: 12),
+            GoogleSignInButton(
+                loading: _busy,
+                onPressed: () => handleGoogleSignIn(context, ref, setBusy: (b) {
+                      if (mounted) setState(() => _busy = b);
+                    })),
+            const SizedBox(height: 16),
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.all(14),
@@ -1027,17 +1053,23 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
   bool _auto = false;
   bool _busy = false;
   int _left = 0;
+  DateTime? _deadline;
   Timer? _t;
 
+  /// Deadline-based countdown (wall clock each tick; never sticks).
   void _startTimer() {
+    _deadline = DateTime.now().add(const Duration(seconds: 60));
     _left = 60;
     _t?.cancel();
     _t = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_left == 0) {
+      if (!mounted) {
         t.cancel();
-      } else if (mounted) {
-        setState(() => _left--);
+        return;
       }
+      final secs = _deadline!.difference(DateTime.now()).inSeconds;
+      final next = secs <= 0 ? 0 : secs;
+      if (next != _left) setState(() => _left = next);
+      if (next == 0) t.cancel();
     });
   }
 

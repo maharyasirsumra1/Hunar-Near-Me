@@ -27,6 +27,7 @@ class _AddMobileState extends ConsumerState<AddMobileScreen> {
   bool _busy = false;
   String? _error;
   int _left = 0;
+  DateTime? _deadline;
   Timer? _timer;
 
   AuthRepository get _repo => ref.read(authRepoProvider);
@@ -40,15 +41,21 @@ class _AddMobileState extends ConsumerState<AddMobileScreen> {
     super.dispose();
   }
 
+  /// Deadline-based countdown (wall clock each tick; never sticks,
+  /// even if the browser throttles timers in a background tab).
   void _startTimer() {
+    _deadline = DateTime.now().add(const Duration(seconds: 60));
     _left = 60;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_left == 0) {
+      if (!mounted) {
         t.cancel();
-      } else if (mounted) {
-        setState(() => _left--);
+        return;
       }
+      final secs = _deadline!.difference(DateTime.now()).inSeconds;
+      final next = secs <= 0 ? 0 : secs;
+      if (next != _left) setState(() => _left = next);
+      if (next == 0) t.cancel();
     });
   }
 

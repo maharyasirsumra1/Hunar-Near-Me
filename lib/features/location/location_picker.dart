@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -49,6 +51,12 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   bool _showSuggestions = false;
   String _query = '';
 
+  /// One confirm, one pop. Without this guard a second tap (or a
+  /// back tap) while the save was still in flight popped the picker
+  /// AND the screen underneath it, so posting a request appeared to
+  /// go back by itself after choosing a location.
+  bool _confirming = false;
+
   static const shortcuts = {
     'Johar Town': LatLng(31.4697, 74.2728),
     'DHA': LatLng(31.4800, 74.4000),
@@ -63,7 +71,20 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
     _searchFocus.addListener(() {
       if (mounted) setState(() => _showSuggestions = _searchFocus.hasFocus);
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reverse());
+    // Reopen on the exact point already chosen, with its address,
+    // instead of resetting the pin to the default area.
+    final saved = ref.read(selectedLocationProvider);
+    if (saved != null) {
+      _center = LatLng(saved.lat, saved.lng);
+      _zoom = 17;
+      _address = saved.address;
+      _area = saved.areaLabel;
+      _verified = saved.verified;
+      _note.text = saved.landmark;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_address.isEmpty) _reverse();
+    });
   }
 
   @override
@@ -86,38 +107,68 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
       _area = place.name;
       _verified = true;
     });
-    _center = place.point;
-    _map.move(place.point, 16);
+    _center = place.point; // exact selected coordinates, no snapping
+    _map.move(place.point, 17);
+    // An online result already carries its exact (often house-level)
+    // address: keep it. Reverse-geocoding it again could replace it
+    // with a neighbouring address. Built-in area rows still get a
+    // reverse lookup for the street address of the exact pin.
+    if (place.source == 'local') _reverse();
   }
 
+  final _geocoder = PlaceSuggestionService();
+  int _reverseGen = 0;
+
+  /// Address of the EXACT selected point. Device geocoder first, then
+  /// Nominatim reverse (house-level where mapped); if neither knows it,
+  /// the exact coordinates are the label. The point itself never moves.
   Future<void> _reverse() async {
+    final gen = ++_reverseGen;
+    final point = _center;
     if (mounted) setState(() => _loading = true);
-    try {
-      final p =
-          (await placemarkFromCoordinates(_center.latitude, _center.longitude))
-              .first;
-      final parts = [p.street, p.subLocality, p.locality]
-          .where((e) => e != null && e.isNotEmpty)
-          .toList();
-      _address = parts.join(', ');
-      _area = p.subLocality?.isNotEmpty == true
-          ? p.subLocality!
-          : (p.locality ?? '');
-      _verified = _address.isNotEmpty;
-    } catch (_) {
-      _address = '';
-      _area = '';
-      _verified = false; // rural / unmapped area
+    var address = '', area = '';
+    // OpenStreetMap reverse at building zoom first: it returns the
+    // house number and street for the exact pin where that data
+    // exists. The device geocoder is the offline fallback.
+    final r = await _geocoder.reverse(point);
+    if (r != null) {
+      address = r.address;
+      area = r.type.isNotEmpty ? r.type : r.name;
     }
-    if (mounted) setState(() => _loading = false);
+    if (address.isEmpty) {
+      try {
+        final p =
+            (await placemarkFromCoordinates(point.latitude, point.longitude))
+                .first;
+        final parts = [
+          p.name,
+          p.street,
+          p.subLocality,
+          p.locality,
+          p.administrativeArea,
+          p.country
+        ].where((e) => e != null && e.isNotEmpty).toSet().toList();
+        address = parts.join(', ');
+        area = p.subLocality?.isNotEmpty == true
+            ? p.subLocality!
+            : (p.locality ?? '');
+      } catch (_) {}
+    }
+    if (!mounted || gen != _reverseGen || point != _center) return;
+    setState(() {
+      _address = address;
+      _area = area;
+      _verified = address.isNotEmpty;
+      _loading = false;
+    });
   }
 
   Future<void> _searchPlace(String q) async {
     if (q.trim().isEmpty) return;
     try {
-      final r = await locationFromAddress('$q, Pakistan');
+      final r = await _geocoder.search(q.trim(), _center);
       if (r.isEmpty) throw StateError('not found');
-      _move(LatLng(r.first.latitude, r.first.longitude));
+      _goToPlace(r.first);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -156,12 +207,13 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   }
 
   void _move(LatLng ll) {
-    _center = ll;
+    setState(() => _center = ll);
     _map.move(ll, 16);
     _reverse();
   }
 
   Future<void> _confirm() async {
+    if (_confirming) return;
     if (_accuracy != null && _accuracy! > 100) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text(
@@ -169,6 +221,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
       _accuracy = null;
       return;
     }
+    _confirming = true;
     final point = LocationPoint(
         lat: _center.latitude,
         lng: _center.longitude,
@@ -177,56 +230,63 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
         landmark: _note.text.trim(),
         verified: _verified);
     ref.read(selectedLocationProvider.notifier).state = point;
-    // Persist so the choice survives app restarts (best effort; demo/offline
-    // use still works because the point is kept in app state).
-    try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        if (widget.purpose == 'workerBase') {
-          final ref = FirebaseFirestore.instance.collection('workers').doc(uid);
-          if ((await ref.get()).exists) {
-            await ref.update({
-              'base': GeoPoint(point.lat, point.lng),
-              if (point.areaLabel.isNotEmpty) 'areaLabel': point.areaLabel,
-            });
-          } else {
-            // First save happens here for become-a-worker users:
-            // create a valid draft (rules shape) so the base point
-            // is not silently lost.
-            await ref.set({
-              'displayName': '',
-              'mainTrade': '',
-              'status': 'draft',
-              'available': false,
-              'ratingAvg': 0,
-              'reviewCount': 0,
-              'baseFee': 0,
-              'radiusKm': 10,
-              'areaLabel': point.areaLabel,
-              'base': GeoPoint(point.lat, point.lng),
-              'bio': '',
-              'feeStatus': 'unpaid',
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-          }
-        } else {
-          // update() only: a merge-set could create a partial
-          // profile document and block registration (v5.1.8).
-          await FirebaseFirestore.instance
-              .collection('users')
-              .doc(uid)
-              .update({'savedLocation': point.toMap()});
-        }
-      }
-    } catch (_) {}
+    // Save in the background and leave at once. Waiting for the
+    // server write before popping left this screen live for
+    // seconds: a second Confirm tap, or Back followed by Continue
+    // on the form underneath, then popped that form too, so the
+    // request flow went back by itself. The point is already in
+    // app state and is also returned as the pop result.
+    unawaited(_persist(point));
     if (!mounted) return;
-    // Return to the screen that opened the picker when possible so
-    // the back stack (and form state) survives (v5.1.5).
     if (context.canPop()) {
-      context.pop();
+      context.pop(point);
     } else {
       context.go(widget.returnTo ?? '/home');
     }
+  }
+
+  /// Best-effort server save of the confirmed point, so the choice
+  /// survives app restarts. Never blocks leaving the picker.
+  Future<void> _persist(LocationPoint point) async {
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+      if (widget.purpose == 'workerBase') {
+        final ref = FirebaseFirestore.instance.collection('workers').doc(uid);
+        if ((await ref.get()).exists) {
+          await ref.update({
+            'base': GeoPoint(point.lat, point.lng),
+            if (point.areaLabel.isNotEmpty) 'areaLabel': point.areaLabel,
+          });
+        } else {
+          // First save happens here for become-a-worker users:
+          // create a valid draft (rules shape) so the base point
+          // is not silently lost.
+          await ref.set({
+            'displayName': '',
+            'mainTrade': '',
+            'status': 'draft',
+            'available': false,
+            'ratingAvg': 0,
+            'reviewCount': 0,
+            'baseFee': 0,
+            'radiusKm': 10,
+            'areaLabel': point.areaLabel,
+            'base': GeoPoint(point.lat, point.lng),
+            'bio': '',
+            'feeStatus': 'unpaid',
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+      } else {
+        // update() only: a merge-set could create a partial
+        // profile document and block registration (v5.1.8).
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .update({'savedLocation': point.toMap()});
+      }
+    } catch (_) {}
   }
 
   @override
@@ -238,16 +298,28 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                 child: FlutterMap(
                   mapController: _map,
                   options: MapOptions(
-                    initialCenter: _johar,
+                    initialCenter: _center,
                     initialZoom: _zoom,
                     minZoom: 5,
                     maxZoom: 18,
-                    cameraConstraint: CameraConstraint.contain(
-                        bounds: LatLngBounds(const LatLng(23.5, 60.8),
-                            const LatLng(37.2, 77.9))),
+                    // Worldwide map (Pakistan is the home bias, not a limit).
+                    onTap: (tapPosition, point) {
+                      // Tap drops the pin on the exact tapped spot.
+                      _searchFocus.unfocus();
+                      setState(() => _showSuggestions = false);
+                      _center = point;
+                      _map.move(point, _zoom);
+                      _reverse();
+                    },
                     onPositionChanged: (camera, hasGesture) {
-                      _center = camera.center;
-                      _zoom = camera.zoom;
+                      // Rebuild so the pin stays on the exact centre
+                      // point while the map moves under it.
+                      if (camera.center != _center || camera.zoom != _zoom) {
+                        setState(() {
+                          _center = camera.center;
+                          _zoom = camera.zoom;
+                        });
+                      }
                     },
                     onMapEvent: (event) {
                       if (event is MapEventMoveEnd) _reverse();
@@ -260,23 +332,42 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                         // CARTO Voyager (OSM data), attribution below.
                         urlTemplate: _satellite
                             ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-                            : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                            : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+                        retinaMode: !_satellite,
                         userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
                         subdomains: const ['a', 'b', 'c', 'd'],
                         maxNativeZoom: 20,
                       )
                     else
                       const ColoredBox(color: Color(0xFFE8F0E9)),
+                    // Exact selected pin: drag to fine-tune, address
+                    // updates for the exact dropped point.
+                    MarkerLayer(markers: [
+                      Marker(
+                        point: _center,
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.topCenter,
+                        child: GestureDetector(
+                          onPanUpdate: (details) {
+                            final camera = _map.camera;
+                            final offset = camera.latLngToScreenPoint(_center);
+                            final moved = camera.pointToLatLng(math.Point(
+                                offset.x + details.delta.dx,
+                                offset.y + details.delta.dy));
+                            setState(() => _center = moved);
+                          },
+                          onPanEnd: (_) {
+                            _map.move(_center, _zoom);
+                            _reverse();
+                          },
+                          child: const Icon(Icons.location_on,
+                              size: 48, color: AppColors.primary),
+                        ),
+                      ),
+                    ]),
                   ],
                 ),
-              ),
-              // Centre pin: the map moves under it (Google Maps style).
-              const IgnorePointer(
-                child: Center(
-                    child: Padding(
-                        padding: EdgeInsets.only(bottom: 40),
-                        child: Icon(Icons.location_on,
-                            size: 48, color: AppColors.primary))),
               ),
               SafeArea(
                 child: Padding(
@@ -536,7 +627,9 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                             hintText: 'Landmark note (optional)')),
                     const SizedBox(height: 12),
                     PrimaryButton(
-                        label: 'Confirm location', onPressed: _confirm),
+                        label: 'Confirm location',
+                        loading: _confirming,
+                        onPressed: _confirming ? null : _confirm),
                   ]),
             ),
           ),

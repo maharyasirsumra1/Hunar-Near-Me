@@ -5,8 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// v5.1.3 — profile sync that can never dead-end a verified user.
 ///
-/// Field report (13 Dec 2026): the verification mail worked and the
-/// link said "Your email has been verified", but the app showed a
+/// Field report (13 Dec 2026): e-mail verification worked, but the
+/// app showed a
 /// generic "Something went wrong" and would not let the user in.
 /// Causes found in code: (1) checkVerified() wrote to a profile
 /// document that does not exist yet on the e-mail-first path
@@ -19,8 +19,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Fixes live across email_verification.dart (token refresh, missing
 /// document tolerated, pending e-mail stored separately),
 /// auth_repository.dart (refresh + one permission-denied retry, local
-/// pending-profile queue) and the screens (specific plain-English errors
-/// with a support code line, verified users always enter the app).
+/// pending-profile queue), firestore.rules (e-mail-code accounts:
+/// the code backend never sets Firebase's email_verified claim, so
+/// the rules accept the recorded emailOtpVerified flag matched
+/// against the token e-mail) and the screens (specific plain-English
+/// errors with a support code line, verified users always enter).
+/// Sync is silent (v5.1.12): no pending banner, no retry button.
 
 /// Extracts a stable error code from any Firebase / Dart error so the
 /// UI can show "Code: permission-denied" under the friendly message.
@@ -36,9 +40,7 @@ String mapProfileError(String? code) {
   switch (code) {
     case 'permission-denied':
       return 'Your account is verified, but your profile could not be '
-          'saved yet — the server setup (Firestore rules) is still '
-          'pending. You can use the app; tap Retry sync, or deploy the '
-          'rules from the guide.';
+          'saved yet. You can use the app; it will sync automatically.';
     case 'not-found':
       return 'Your profile was not found on the server yet. Tap Continue '
           'and it will be created.';
@@ -46,7 +48,7 @@ String mapProfileError(String? code) {
     case 'network-request-failed':
     case 'deadline-exceeded':
       return 'No internet connection to the server. Check your '
-          'connection and tap Retry.';
+          'connection and try again.';
     case 'unauthenticated':
       return 'Your session has expired. Please log in again.';
     case 'resource-exhausted':
@@ -66,7 +68,7 @@ String describeProfileError(Object e) =>
 
 /// A profile that still has to be written to Firestore. Saved on the
 /// phone so a verified user can enter the app immediately and sync
-/// later (app start, resume, or the Retry sync button).
+/// silently later (app start / resume, with backoff).
 class PendingProfile {
   const PendingProfile({
     required this.uid,

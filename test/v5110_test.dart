@@ -52,7 +52,8 @@ void main() {
               payment: {'status': 'pending', 'simulated': true}).simulated,
           isTrue);
       expect(
-          paymentStatusInfo({'status': 'pending', 'method': 'Demo transfer'})
+          paymentStatusInfo(
+                  {'status': 'pending', 'method': 'EasyPaisa', 'simulated': true})
               .simulated,
           isTrue);
     });
@@ -159,48 +160,29 @@ void main() {
       AdminSession.locked = false;
     });
 
-    testWidgets('approvals show fee state and Approve anyway + dialog',
+    testWidgets('approvals show clean empty state without sample data',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(const ProviderScope(
           child: MaterialApp(home: AdminApprovalsScreen())));
       await tester.pumpAndSettle();
-      // Demo queue: pending fee (Bilal/Fatima) and unpaid (Ahmed).
-      expect(find.text('Registration fee:'), findsWidgets);
-      expect(find.text('Pending'), findsWidgets);
-      await tester.scrollUntilVisible(find.text('Unpaid'), 160,
-          scrollable: find.byType(Scrollable).first);
-      expect(find.text('Unpaid'), findsWidgets);
-      expect(find.text('Approve anyway'), findsWidgets);
-      expect(find.textContaining('Simulated payment'), findsWidgets);
-      // Cancelling the confirmation keeps the worker in the queue.
-      await tester.ensureVisible(find.text('Approve anyway').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Approve anyway').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Approve anyway?'), findsOneWidget);
-      expect(find.textContaining('audit log'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(find.text('Approve anyway'), findsWidgets);
+      expect(find.textContaining('Demo'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('payments show Pending status and simulated label',
+    testWidgets('payments show clean empty state without sample data',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: AdminPaymentsScreen())));
       await tester.pumpAndSettle();
-      expect(find.text('Registration fee:'), findsWidgets);
-      expect(find.text('Pending'), findsWidgets);
-      expect(find.textContaining('Simulated demo payment'), findsWidgets);
+      expect(find.textContaining('Demo'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
 
-  test('version is 5.1.11', () {
-    expect(AppConfig.appVersion, '5.1.11');
-    expect(AppConfig.versionLabel, 'Version 5.1.11');
+  test('version is 5.1.12', () {
+    expect(AppConfig.appVersion, '5.1.12');
+    expect(AppConfig.versionLabel, 'Version 5.1.12');
   });
 }

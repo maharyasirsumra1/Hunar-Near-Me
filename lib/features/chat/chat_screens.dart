@@ -1,11 +1,10 @@
 // WhatsApp-style customer ↔ worker chat (SRS 6.11, FR-CHAT-01..25).
 //
-// Real rooms live in Firestore `chats/{pairId}/messages` with media in
-// Firebase Storage. Every entry point opens a working thread: when the
-// backend is not set up yet (rules not deployed, permission denied) the
-// clearly-labelled Demo thread opens instead of an error dead end, and
-// real rooms replace demo as soon as Firestore answers. Demo and real
-// rows are never mixed in one list.
+// Real rooms only (v5.1.12): Firestore `chats/{pairId}/messages`
+// with media in Firebase Storage, live both ways between the two
+// registered participants. No sample threads, no auto-replies; an
+// empty inbox/thread is a clean empty state and a backend failure
+// is a plain named error, never a substitute conversation.
 import 'dart:async';
 import 'dart:io';
 
@@ -24,9 +23,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import '../../core/data/notifications.dart' show sendNotification;
 import '../../core/data/providers.dart';
 import '../../core/profile_photo.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -41,17 +40,13 @@ String? get _uid =>
 void _snack(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
 
-/// Opens (or creates) the private 1-to-1 room between the signed-in user
-/// and [otherUid] (FR-CHAT-01). Deterministic id = no duplicate rooms.
-/// Demo workers and backend failures open the labelled Demo thread —
-/// tapping Chat must never dead-end on the phone.
+/// Opens (or creates) the private 1-to-1 room between the signed-in
+/// user and [otherUid] (FR-CHAT-01). Deterministic id = no duplicate
+/// rooms. Only real registered users can be chatted with.
 Future<void> openChat(BuildContext context, String otherUid,
     {String otherName = '', String? bookingId, String? requestId}) async {
-  if (isDemoId(otherUid) || !firebaseReady) {
-    final id = DemoStore.instance.chatIdForWorker(
-        otherUid.isEmpty ? 'demo_w_bilal' : otherUid,
-        otherName.isEmpty ? 'Bilal Hussain' : otherName);
-    context.push('/chat/$id');
+  if (!firebaseReady) {
+    _snack(context, 'Chat is unavailable right now. Please try again later.');
     return;
   }
   final me = _uid;
@@ -113,8 +108,7 @@ Future<void> openChat(BuildContext context, String otherUid,
     }
     if (snap.exists) {
       // Keep my name/photo entry current for the other side.
-      final photos =
-          (snap.data()?['participantPhotos'] as Map?) ?? const {};
+      final photos = (snap.data()?['participantPhotos'] as Map?) ?? const {};
       final mine = LocalProfile.instance.photoData ?? '';
       if (photos[me] != mine) {
         try {
@@ -125,12 +119,7 @@ Future<void> openChat(BuildContext context, String otherUid,
     if (context.mounted) context.push('/chat/$chatId');
   } catch (e) {
     logLoadError('openChat', e);
-    if (context.mounted) {
-      _snack(context, chatErrorMessage(e));
-      final id = DemoStore.instance
-          .chatIdForWorker(otherUid, otherName.isEmpty ? 'Worker' : otherName);
-      context.push('/chat/$id');
-    }
+    if (context.mounted) _snack(context, chatErrorMessage(e));
   }
 }
 
@@ -146,13 +135,12 @@ class _InboxRow {
     required this.pinned,
     required this.muted,
     required this.archived,
-    required this.isDemo,
     this.photoData,
   });
   final String id, title, subtitle;
   final DateTime time;
   final int unread;
-  final bool pinned, muted, archived, isDemo;
+  final bool pinned, muted, archived;
   final String? photoData;
 }
 
@@ -164,29 +152,8 @@ class ChatInboxScreen extends StatefulWidget {
 }
 
 class _ChatInboxState extends State<ChatInboxScreen> {
-  bool _showDemo = false;
   bool _showArchived = false;
-  int _retry = 0;
   String _query = '';
-
-  List<_InboxRow> _demoRows() {
-    final store = DemoStore.instance;
-    final rows = store
-        .chats()
-        .map((c) => _InboxRow(
-              id: c.id,
-              title: c.otherName,
-              subtitle: '${c.service} • ${c.lastMessage}',
-              time: c.messages.isEmpty ? DateTime.now() : c.messages.last.at,
-              unread: store.demoUnread(c.id),
-              pinned: store.isPinnedChat(c.id),
-              muted: store.isMutedChat(c.id),
-              archived: store.isArchivedChat(c.id),
-              isDemo: true,
-            ))
-        .toList();
-    return _sorted(rows);
-  }
 
   List<_InboxRow> _sorted(List<_InboxRow> rows) {
     final q = _query.trim().toLowerCase();
@@ -205,7 +172,6 @@ class _ChatInboxState extends State<ChatInboxScreen> {
   }
 
   Future<void> _rowActions(_InboxRow r) async {
-    final store = DemoStore.instance;
     await showModalBottomSheet<void>(
       context: context,
       builder: (sheet) => SafeArea(
@@ -216,11 +182,7 @@ class _ChatInboxState extends State<ChatInboxScreen> {
               title: Text(r.pinned ? 'Unpin chat' : 'Pin chat'),
               onTap: () {
                 Navigator.pop(sheet);
-                if (r.isDemo) {
-                  store.togglePinChat(r.id);
-                } else {
-                  _toggleChatListField(r.id, 'pinnedBy');
-                }
+                _toggleChatListField(r.id, 'pinnedBy');
               }),
           ListTile(
               leading: Icon(
@@ -228,22 +190,14 @@ class _ChatInboxState extends State<ChatInboxScreen> {
               title: Text(r.muted ? 'Unmute' : 'Mute notifications'),
               onTap: () {
                 Navigator.pop(sheet);
-                if (r.isDemo) {
-                  store.toggleMuteChat(r.id);
-                } else {
-                  _toggleChatListField(r.id, 'mutedBy');
-                }
+                _toggleChatListField(r.id, 'mutedBy');
               }),
           ListTile(
               leading: const Icon(Icons.archive_outlined),
               title: Text(r.archived ? 'Unarchive chat' : 'Archive chat'),
               onTap: () {
                 Navigator.pop(sheet);
-                if (r.isDemo) {
-                  store.toggleArchiveChat(r.id);
-                } else {
-                  _toggleChatListField(r.id, 'archivedBy');
-                }
+                _toggleChatListField(r.id, 'archivedBy');
               }),
         ]),
       ),
@@ -280,9 +234,6 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w700))),
-            if (r.isDemo)
-              const Padding(
-                  padding: EdgeInsets.only(left: 6), child: DemoBadge()),
             if (r.pinned)
               const Padding(
                   padding: EdgeInsets.only(left: 4),
@@ -321,8 +272,7 @@ class _ChatInboxState extends State<ChatInboxScreen> {
         ),
       );
 
-  Widget _list(List<_InboxRow> rows,
-      {VoidCallback? onRetry, bool demo = false}) {
+  Widget _list(List<_InboxRow> rows) {
     if (rows.isEmpty) {
       return FriendlyEmpty(
         icon: Icons.chat_bubble_outline,
@@ -331,14 +281,11 @@ class _ChatInboxState extends State<ChatInboxScreen> {
             'your conversation will appear here.',
         actionLabel: 'View workers',
         onAction: () => context.go('/search'),
-        demoLabel: demo ? null : 'View demo chats',
-        onDemo: demo ? null : () => setState(() => _showDemo = true),
       );
     }
     return ListView(
       padding: const EdgeInsets.only(bottom: 16),
       children: [
-        if (demo) DemoBanner(onRetry: onRetry),
         const SizedBox(height: 8),
         for (final r in rows)
           Padding(
@@ -376,92 +323,65 @@ class _ChatInboxState extends State<ChatInboxScreen> {
           ),
         ),
         Expanded(
-          child: _showDemo || !firebaseReady
-              ? ListenableBuilder(
-                  listenable: DemoStore.instance,
-                  builder: (_, __) => _list(_demoRows(),
-                      demo: true,
-                      onRetry: _showDemo
-                          ? () => setState(() {
-                                _showDemo = false;
-                                _retry++;
-                              })
-                          : null))
-              : me == null
-                  ? FriendlyEmpty(
-                      icon: Icons.chat_bubble_outline,
-                      title: 'Sign in to view chats',
-                      subtitle: 'Sign in to see your chats.',
-                      actionLabel: 'Login',
-                      onAction: () => context.go('/login'),
-                      demoLabel: 'View demo chats',
-                      onDemo: () => setState(() => _showDemo = true),
-                    )
-                  : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      key: ValueKey(_retry),
-                      stream: _db
-                          .collection('chats')
-                          .where('participants', arrayContains: me)
-                          .snapshots(),
-                      builder: (context, snap) {
-                        if (snap.hasError) {
-                          logLoadError('chats', snap.error!);
-                          return ListenableBuilder(
-                              listenable: DemoStore.instance,
-                              builder: (_, __) => _list(_demoRows(),
-                                  demo: true,
-                                  onRetry: () => setState(() => _retry++)));
-                        }
-                        if (!snap.hasData) {
-                          return const Center(
-                              child: CircularProgressIndicator());
-                        }
-                        final rows = snap.data!.docs.map((d) {
-                          final m = d.data();
-                          final names =
-                              (m['participantNames'] as Map?) ?? const {};
-                          final other =
-                              ((m['participants'] as List?) ?? const [])
-                                  .firstWhere((p) => p != me, orElse: () => '');
-                          final title =
-                              (names[other] as String?)?.isNotEmpty == true
-                                  ? names[other] as String
-                                  : 'Chat';
-                          final ts = m['lastMessageAt'] ?? m['updatedAt'];
-                          final unread =
-                              ((m['unreadCounts'] as Map?)?[me] as num?)
-                                      ?.toInt() ??
-                                  0;
-                          bool has(String f) =>
-                              ((m[f] as List?) ?? const []).contains(me);
-                          final photos =
-                              (m['participantPhotos'] as Map?) ?? const {};
-                          return _InboxRow(
-                            id: d.id,
-                            title: title,
-                            photoData: photos[other] as String?,
-                            subtitle: m['lastMessage'] as String? ?? '',
-                            time:
-                                ts is Timestamp ? ts.toDate() : DateTime(2000),
-                            unread: unread,
-                            pinned: has('pinnedBy'),
-                            muted: has('mutedBy'),
-                            archived: has('archivedBy'),
-                            isDemo: false,
-                          );
-                        }).toList();
-                        if (rows.isEmpty) {
-                          // No real chats yet: labelled demo chats so
-                          // customer-worker chat can be tried now.
-                          return ListenableBuilder(
-                              listenable: DemoStore.instance,
-                              builder: (_, __) => _list(_demoRows(),
-                                  demo: true,
-                                  onRetry: () => setState(() => _retry++)));
-                        }
-                        return _list(_sorted(rows));
-                      },
-                    ),
+          child: me == null
+              ? FriendlyEmpty(
+                  icon: Icons.chat_bubble_outline,
+                  title: 'Sign in to view chats',
+                  subtitle: 'Sign in to see your chats.',
+                  actionLabel: 'Login',
+                  onAction: () => context.go('/login'),
+                )
+              : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: _db
+                      .collection('chats')
+                      .where('participants', arrayContains: me)
+                      .snapshots(),
+                  builder: (context, snap) {
+                    if (snap.hasError) {
+                      logLoadError('chats', snap.error!);
+                      return FriendlyEmpty(
+                        icon: Icons.cloud_off_outlined,
+                        title: 'Chats could not be loaded',
+                        subtitle:
+                            'Your conversations will appear here when the '
+                            'connection returns.\n${describeLoadError(snap.error!)}',
+                      );
+                    }
+                    if (!snap.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final rows = snap.data!.docs.map((d) {
+                      final m = d.data();
+                      final names = (m['participantNames'] as Map?) ?? const {};
+                      final other = ((m['participants'] as List?) ?? const [])
+                          .firstWhere((p) => p != me, orElse: () => '');
+                      final title =
+                          (names[other] as String?)?.isNotEmpty == true
+                              ? names[other] as String
+                              : 'Chat';
+                      final ts = m['lastMessageAt'] ?? m['updatedAt'];
+                      final unread =
+                          ((m['unreadCounts'] as Map?)?[me] as num?)?.toInt() ??
+                              0;
+                      bool has(String f) =>
+                          ((m[f] as List?) ?? const []).contains(me);
+                      final photos =
+                          (m['participantPhotos'] as Map?) ?? const {};
+                      return _InboxRow(
+                        id: d.id,
+                        title: title,
+                        photoData: photos[other] as String?,
+                        subtitle: m['lastMessage'] as String? ?? '',
+                        time: ts is Timestamp ? ts.toDate() : DateTime(2000),
+                        unread: unread,
+                        pinned: has('pinnedBy'),
+                        muted: has('mutedBy'),
+                        archived: has('archivedBy'),
+                      );
+                    }).toList();
+                    return _list(_sorted(rows));
+                  },
+                ),
         ),
       ]),
       bottomNavigationBar: const CustomerNav(index: 3),
@@ -471,7 +391,7 @@ class _ChatInboxState extends State<ChatInboxScreen> {
 
 // ---------------------------------------------------------------- room
 
-/// One rendered message, real or demo, behind a single shape.
+/// One rendered message.
 class _Msg {
   _Msg({
     required this.id,
@@ -491,7 +411,6 @@ class _Msg {
     this.deletedForEveryone = false,
     this.tick = TickState.sent,
     this.raw,
-    this.demo,
   });
   final String id, type, text;
   final bool mine;
@@ -504,7 +423,6 @@ class _Msg {
   final bool starred, deletedForEveryone;
   final TickState tick;
   final Map<String, dynamic>? raw;
-  final DemoMessage? demo;
 }
 
 class _QueuedMedia {
@@ -536,7 +454,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   AudioPlayer? _player;
   AudioRecorder get _rec => _recorder ??= AudioRecorder();
   AudioPlayer get _play => _player ??= AudioPlayer();
-  bool _forceDemo = false;
   _Msg? _replyTo;
   String _otherName = 'Chat';
   String _otherUid = '';
@@ -552,17 +469,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   Timer? _typingTimer;
   bool _typingSent = false;
 
-  bool get _isDemo => isDemoId(widget.chatId) || _forceDemo || !firebaseReady;
-  String get _demoChatId =>
-      isDemoId(widget.chatId) ? widget.chatId : 'demo_chat_bilal';
-
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      DemoStore.instance.markDemoChatRead(_demoChatId);
-      if (!_isDemo) _markReadAndDelivered();
-    });
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _markReadAndDelivered());
   }
 
   @override
@@ -620,7 +531,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   void _onTyping(String v) {
-    if (_isDemo || _uid == null) return;
+    if (_uid == null) return;
     if (!_typingSent && v.isNotEmpty) {
       _typingSent = true;
       _chatRef.update(
@@ -635,6 +546,16 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Future<void> _sendReal(Map<String, dynamic> shape, String preview) async {
     final me = _uid!;
+    // Resolve the other participant even if the chat document stream
+    // has not delivered yet, so unread counts and the notification
+    // are never silently skipped on a fast first message.
+    if (_otherUid.isEmpty) {
+      try {
+        final data = (await _chatRef.get()).data() ?? const {};
+        _otherUid = ((data['participants'] as List?) ?? const [])
+            .firstWhere((p) => p != me, orElse: () => '') as String;
+      } catch (_) {}
+    }
     await _chatRef.collection('messages').add({
       ...shape,
       'createdAt': FieldValue.serverTimestamp(),
@@ -647,6 +568,18 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (_otherUid.isNotEmpty)
         'unreadCounts.$_otherUid': FieldValue.increment(1),
     });
+    // Notify the other participant live (in-app banner + centre;
+    // their stored FCM token is ready for a server push).
+    if (_otherUid.isNotEmpty) {
+      await sendNotification(
+        userId: _otherUid,
+        type: 'new_message',
+        title:
+            'New message from ${LocalProfile.instance.name.isEmpty ? 'Hunar Near Me' : LocalProfile.instance.name}',
+        body: preview,
+        chatId: widget.chatId,
+      );
+    }
   }
 
   Future<void> _sendText() async {
@@ -660,12 +593,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     _ctrl.clear();
     final reply = _replyTo;
     setState(() => _replyTo = null);
-    if (_isDemo) {
-      DemoStore.instance
-          .sendDemoMessage(_demoChatId, text, replyToText: reply?.text);
-      _scrollDown();
-      return;
-    }
     try {
       await _sendReal(
         messageDocShape(
@@ -683,9 +610,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       logLoadError('send message', e);
       if (mounted) {
         _snack(context, chatErrorMessage(e));
-        setState(() => _forceDemo = true);
-        DemoStore.instance
-            .sendDemoMessage(_demoChatId, text, replyToText: reply?.text);
+        _ctrl.text = text;
       }
     }
   }
@@ -733,12 +658,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     final size = await file.length();
     if (size > mediaLimitBytes(type)) {
       if (mounted) _snack(context, mediaTooLargeMessage(type));
-      return;
-    }
-    if (_isDemo) {
-      DemoStore.instance.sendDemoMessage(_demoChatId, '',
-          type: type, mediaName: name, durationMs: durationMs);
-      _scrollDown();
       return;
     }
     final q =
@@ -844,8 +763,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       } else if (m.localPath != null) {
         await _play.play(DeviceFileSource(m.localPath!));
       } else {
-        _snack(context,
-            'This is a demo voice note; real audio will work after server setup.');
+        _snack(context, 'This voice note could not be played.');
         setState(() => _playingId = null);
         return;
       }
@@ -862,40 +780,29 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   // ---- location ----
   Future<void> _shareLocation({bool live = false}) async {
-    double lat = 31.4697, lng = 74.2728;
-    String label = 'Johar Town, Lahore (Demo)';
-    if (!_isDemo) {
-      // Real pin: the user's actual GPS position, never a canned point.
-      try {
-        var perm = await Geolocator.checkPermission();
-        if (perm == LocationPermission.denied) {
-          perm = await Geolocator.requestPermission();
+    // Real pin only: the user's actual GPS position.
+    double lat, lng;
+    String label;
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        if (mounted) {
+          _snack(context, 'Location permission is needed to share a pin.');
         }
-        if (perm == LocationPermission.denied ||
-            perm == LocationPermission.deniedForever) {
-          if (mounted) {
-            _snack(context, 'Location permission is needed to share a pin.');
-          }
-          return;
-        }
-        final pos = await Geolocator.getCurrentPosition(
-            locationSettings:
-                const LocationSettings(accuracy: LocationAccuracy.high));
-        lat = pos.latitude;
-        lng = pos.longitude;
-        label = live ? 'Live location' : 'My location';
-      } catch (e) {
-        if (mounted) _snack(context, chatErrorMessage(e));
         return;
       }
-    }
-    if (_isDemo) {
-      DemoStore.instance.sendDemoMessage(_demoChatId, '',
-          type: live ? 'live_location' : 'location',
-          lat: lat,
-          lng: lng,
-          locationLabel: label);
-      _scrollDown();
+      final pos = await Geolocator.getCurrentPosition(
+          locationSettings:
+              const LocationSettings(accuracy: LocationAccuracy.high));
+      lat = pos.latitude;
+      lng = pos.longitude;
+      label = live ? 'Live location' : 'My location';
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
       return;
     }
     try {
@@ -969,11 +876,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   // ---- block / report ----
   Future<void> _toggleBlock() async {
-    if (_isDemo) {
-      DemoStore.instance.toggleBlockChat(_demoChatId);
-      setState(() => _blocked = DemoStore.instance.isBlockedChat(_demoChatId));
-      return;
-    }
     try {
       await _chatRef.update({
         'blockedBy': _blocked
@@ -1009,11 +911,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    if (_isDemo) {
-      _snack(context,
-          'Demo report noted. A real report will reach the admin after server setup.');
-      return;
-    }
     try {
       await _db.collection('reports').add({
         'type': 'chat',
@@ -1119,14 +1016,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   Future<void> _react(_Msg m, String emoji) async {
-    if (_isDemo && m.demo != null) {
-      DemoStore.instance.mutateDemoMessage(_demoChatId, m.demo!, (d) {
-        d.reactions['me'] == emoji
-            ? d.reactions.remove('me')
-            : d.reactions['me'] = emoji;
-      });
-      return;
-    }
     try {
       final current = m.reactions[_uid];
       await _chatRef.collection('messages').doc(m.id).update({
@@ -1138,11 +1027,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   Future<void> _toggleStar(_Msg m) async {
-    if (_isDemo && m.demo != null) {
-      DemoStore.instance.mutateDemoMessage(
-          _demoChatId, m.demo!, (d) => d.starred = !d.starred);
-      return;
-    }
     try {
       await _chatRef.collection('messages').doc(m.id).update({
         'starredBy': m.starred
@@ -1155,11 +1039,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   Future<void> _deleteForMe(_Msg m) async {
-    if (_isDemo && m.demo != null) {
-      DemoStore.instance.mutateDemoMessage(
-          _demoChatId, m.demo!, (d) => d.deletedForMe = true);
-      return;
-    }
     try {
       await _chatRef.collection('messages').doc(m.id).update({
         'deletedFor': FieldValue.arrayUnion([_uid]),
@@ -1170,13 +1049,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   Future<void> _deleteForEveryone(_Msg m) async {
-    if (_isDemo && m.demo != null) {
-      DemoStore.instance.mutateDemoMessage(_demoChatId, m.demo!, (d) {
-        d.deletedForEveryone = true;
-        d.text = '';
-      });
-      return;
-    }
     try {
       await _chatRef.collection('messages').doc(m.id).update({
         'deletedForEveryone': true,
@@ -1207,11 +1079,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       ),
     );
     if (ok != true || ctrl.text.trim().isEmpty) return;
-    if (_isDemo && m.demo != null) {
-      DemoStore.instance.mutateDemoMessage(
-          _demoChatId, m.demo!, (d) => d.text = ctrl.text.trim());
-      return;
-    }
     try {
       await _chatRef.collection('messages').doc(m.id).update({
         'text': ctrl.text.trim(),
@@ -1223,37 +1090,94 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   Future<void> _forward(_Msg m) async {
-    // Forward into another demo chat locally, or copy text for real chats
-    // until the target picker lands; never silently drop the action.
-    if (_isDemo) {
-      final targets =
-          DemoStore.instance.chats().where((c) => c.id != _demoChatId).toList();
-      final picked = await showModalBottomSheet<String>(
-        context: context,
-        builder: (sheet) => SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const ListTile(title: Text('Forward to')),
-            for (final c in targets)
-              ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person)),
-                title: Text(c.otherName),
-                subtitle: Text(c.service),
-                onTap: () => Navigator.pop(sheet, c.id),
-              ),
-          ]),
-        ),
-      );
-      if (picked != null) {
-        DemoStore.instance.sendDemoMessage(picked, m.text,
-            type: m.type, mediaName: m.mediaName);
-        if (mounted) _snack(context, 'Message forwarded.');
+    // Forward into another real chat the user belongs to.
+    final me = _uid;
+    if (me == null) return;
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> chats;
+    try {
+      final snap = await _db
+          .collection('chats')
+          .where('participants', arrayContains: me)
+          .limit(50)
+          .get();
+      chats = snap.docs.where((d) => d.id != widget.chatId).toList();
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+      return;
+    }
+    if (!mounted) return;
+    if (chats.isEmpty) {
+      await Clipboard.setData(ClipboardData(text: m.text));
+      if (mounted) {
+        _snack(context, 'Message copied. Paste it in another chat.');
       }
       return;
     }
-    await Clipboard.setData(ClipboardData(text: m.text));
-    if (mounted) {
-      _snack(context, 'Message copied. Paste it in another chat.');
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(title: Text('Forward to')),
+          for (final c in chats)
+            ListTile(
+              leading: const CircleAvatar(child: Icon(Icons.person)),
+              title: Text(_otherNameOf(c.data(), me)),
+              onTap: () => Navigator.pop(sheet, c.id),
+            ),
+        ]),
+      ),
+    );
+    if (picked == null) return;
+    try {
+      final shape = messageDocShape(
+        senderId: me,
+        type: m.type,
+        text: m.text,
+        mediaUrl: m.mediaUrl,
+        mediaName: m.mediaName,
+        durationMs: m.durationMs,
+        lat: m.lat,
+        lng: m.lng,
+        locationLabel: m.locationLabel,
+        forwarded: true,
+        clientId: '${DateTime.now().microsecondsSinceEpoch}',
+      );
+      final ref = _db.collection('chats').doc(picked);
+      await ref.collection('messages').add({
+        ...shape,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      final data = (await ref.get()).data() ?? const {};
+      final other = ((data['participants'] as List?) ?? const [])
+          .firstWhere((p) => p != me, orElse: () => '') as String;
+      await ref.update({
+        'lastMessage': messagePreview(shape),
+        'lastSenderId': me,
+        'lastMessageAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
+      });
+      if (other.isNotEmpty) {
+        await sendNotification(
+          userId: other,
+          type: 'new_message',
+          title: 'New message',
+          body: messagePreview(shape),
+          chatId: picked,
+        );
+      }
+      if (mounted) _snack(context, 'Message forwarded.');
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
     }
+  }
+
+  String _otherNameOf(Map<String, dynamic> chat, String me) {
+    final other = ((chat['participants'] as List?) ?? const [])
+        .firstWhere((p) => p != me, orElse: () => '');
+    final names = (chat['participantNames'] as Map?) ?? const {};
+    final name = names[other] as String?;
+    return (name == null || name.isEmpty) ? 'Chat' : name;
   }
 
   // ---- rendering ----
@@ -1308,7 +1232,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             const Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.photo, size: 34),
               SizedBox(width: 8),
-              Text('Photo (Demo)'),
+              Text('Photo'),
             ]),
           if (m.text.isNotEmpty) Text(m.text),
         ]);
@@ -1457,38 +1381,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     );
   }
 
-  List<_Msg> _demoMsgs() {
-    final chat = DemoStore.instance.chatById(_demoChatId) ??
-        DemoStore.instance.chats().first;
-    _otherName = chat.otherName;
-    _blocked = DemoStore.instance.isBlockedChat(_demoChatId);
-    return chat.messages
-        .where((d) => !d.deletedForMe)
-        .map((d) => _Msg(
-              id: d.id.isEmpty
-                  ? 'seed_${d.at.microsecondsSinceEpoch}_${d.text.hashCode}'
-                  : d.id,
-              mine: d.mine,
-              type: d.type,
-              text: d.deletedForEveryone ? '' : d.text,
-              at: d.at,
-              mediaName: d.mediaName,
-              durationMs: d.durationMs,
-              lat: d.lat,
-              lng: d.lng,
-              locationLabel: d.locationLabel,
-              replyToText: d.replyToText,
-              reactions: d.reactions,
-              starred: d.starred,
-              deletedForEveryone: d.deletedForEveryone,
-              tick: d.mine
-                  ? (d.read ? TickState.read : TickState.delivered)
-                  : TickState.sent,
-              demo: d,
-            ))
-        .toList();
-  }
-
   Widget _thread(List<_Msg> msgs) {
     if (msgs.isEmpty) {
       return const FriendlyEmpty(
@@ -1506,31 +1398,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     );
   }
 
-  Widget _demoThread() => ListenableBuilder(
-        listenable: DemoStore.instance,
-        builder: (_, __) => Column(children: [
-          const DemoBanner(),
-          Expanded(child: _thread(_demoMsgs())),
-        ]),
-      );
-
   Widget _realThread() {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: _chatRef.snapshots(),
       builder: (context, chatSnap) {
         if (chatSnap.hasError) {
           logLoadError('chat room', chatSnap.error!);
-          return Column(children: [
-            MaterialBanner(
-              content: Text(chatErrorMessage(chatSnap.error!)),
-              actions: [
-                TextButton(
-                    onPressed: () => setState(() {}),
-                    child: const Text('Retry')),
-              ],
-            ),
-            Expanded(child: _demoThread()),
-          ]);
+          return FriendlyEmpty(
+            icon: Icons.cloud_off_outlined,
+            title: 'Chat could not be loaded',
+            subtitle: chatErrorMessage(chatSnap.error!),
+          );
         }
         final cm = chatSnap.data?.data();
         if (cm != null) {
@@ -1548,8 +1426,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           // chat document has none yet.
           final mine = LocalProfile.instance.photoData ?? '';
           if (me != null && photos[me] != mine) {
-            _chatRef
-                .update({'participantPhotos.$me': mine}).catchError((_) {});
+            _chatRef.update({'participantPhotos.$me': mine}).catchError((_) {});
           }
           if ((_otherPhoto == null || _otherPhoto!.isEmpty) &&
               !_otherPhotoTried &&
@@ -1597,17 +1474,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       builder: (context, snap) {
         if (snap.hasError) {
           logLoadError('chat messages', snap.error!);
-          return Column(children: [
-            MaterialBanner(
-              content: Text(chatErrorMessage(snap.error!)),
-              actions: [
-                TextButton(
-                    onPressed: () => setState(() {}),
-                    child: const Text('Retry')),
-              ],
-            ),
-            Expanded(child: _demoThread()),
-          ]);
+          return FriendlyEmpty(
+            icon: Icons.cloud_off_outlined,
+            title: 'Messages could not be loaded',
+            subtitle: chatErrorMessage(snap.error!),
+          );
         }
         if (!snap.hasData) {
           return const Center(child: CircularProgressIndicator());
@@ -1771,7 +1642,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                 if (q.failed)
                   IconButton(
                       icon: const Icon(Icons.refresh),
-                      tooltip: 'Retry upload',
+                      tooltip: 'Upload again',
                       onPressed: () => _upload(q)),
                 IconButton(
                     icon: const Icon(Icons.close),
@@ -1875,24 +1746,19 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = _isDemo
-        ? (DemoStore.instance.chatById(_demoChatId)?.otherName ?? 'Chat')
-        : _otherName;
+    final title = _otherName;
     return Scaffold(
       appBar: AppBar(
         leading: const AppBackButton(fallback: '/chats'),
         title: Row(children: [
           PhotoAvatar(
               name: title,
-              photoData: _isDemo ? null : _otherPhoto,
+              photoData: _otherPhoto,
               radius: 17,
               backgroundColor: AppColors.tint,
               foregroundColor: AppColors.primaryPressed),
           const SizedBox(width: 9),
           Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
-          if (_isDemo)
-            const Padding(
-                padding: EdgeInsets.only(left: 8), child: DemoBadge()),
         ]),
         actions: [
           IconButton(
@@ -1922,7 +1788,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         ],
       ),
       body: Column(children: [
-        Expanded(child: _isDemo ? _demoThread() : _realThread()),
+        Expanded(child: _realThread()),
         _composer(),
       ]),
     );

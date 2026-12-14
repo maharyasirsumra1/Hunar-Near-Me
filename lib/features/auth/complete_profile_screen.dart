@@ -58,7 +58,7 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text('Account verified ✓ Profile sync pending'
                 '${repo.lastProfileErrorCode == null ? '' : ' (Code: ${repo.lastProfileErrorCode})'}'
-                ' — Retry sync is on the home screen.')));
+                '')));
         context.go('/home');
         return;
       }

@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,8 +42,18 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
   @override
   Future<Map<String, dynamic>?> signIn(String email, String password) async {
     final cred = await FirebaseAuth.instance
-        .signInWithEmailAndPassword(email: email.trim(), password: password);
-    return cred.user?.getIdTokenResult(true).then((t) => t.claims);
+        .signInWithEmailAndPassword(email: email.trim(), password: password)
+        .timeout(const Duration(seconds: 30));
+    final user = cred.user;
+    if (user == null) return null;
+    // Force-refresh so a just-granted admin claim is visible; on web
+    // the first token can occasionally come back without claims, so
+    // retry once before declaring "no admin role".
+    var claims = (await user.getIdTokenResult(true)).claims;
+    if (claims?['adminRole'] == null) {
+      claims = (await user.getIdTokenResult(true)).claims;
+    }
+    return claims;
   }
 
   @override
@@ -74,7 +86,17 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
 }
 
 String plainAdminAuthError(Object e) {
-  if (e is AdminCallException) return e.message;
+  if (e is AdminCallException) {
+    // Cloud Functions are not deployed on the Spark plan; on web the
+    // undeployed callable surfaces as a bare "internal" instead of
+    // Android's not-found/unavailable. Name the real cause.
+    if (e.code == 'internal' || e.code == 'unknown') {
+      return 'The Admin server function could not be reached. It is '
+          'not deployed yet (Cloud Functions need the Blaze plan), so '
+          'this step cannot run.\nCode: ${e.code}';
+    }
+    return e.message;
+  }
   if (e is FirebaseAuthException) {
     switch (e.code) {
       case 'invalid-email':
@@ -94,11 +116,36 @@ String plainAdminAuthError(Object e) {
         return 'Too many attempts. Please wait a while and try again.\nCode: too-many-requests';
       case 'network-request-failed':
         return 'No internet connection. Check your connection and try again.\nCode: network-request-failed';
+      case 'operation-not-allowed':
+        return 'Email sign-in is switched off for this app in the '
+            'Firebase console. Switch on Email/Password sign-in and '
+            'try again.\nCode: operation-not-allowed';
+      case 'unauthorized-domain':
+        return 'This website address is not in the Firebase authorized '
+            'domains list yet, so Admin login cannot run here. Add '
+            'this domain in Firebase console > Authentication > '
+            'Settings.\nCode: unauthorized-domain';
+      case 'invalid-api-key':
+      case 'app-not-authorized':
+        return 'The Firebase web configuration in this build is not '
+            'valid (check the web app registration / appId in the '
+            'Firebase console).\nCode: ${e.code}';
+      case 'internal-error':
+        return 'Firebase returned an internal error during Admin '
+            'sign-in. This is usually the web app configuration '
+            '(appId) or an undeployed server function. Try again; if '
+            'it repeats, check the Firebase console web app '
+            'setup.\nCode: internal-error';
       default:
         return '${e.message ?? 'Could not sign in. Please try again.'}\nCode: ${e.code}';
     }
   }
-  return 'Something went wrong. Please try again.\nCode: internal';
+  if (e is FirebaseException) {
+    return 'Admin sign-in could not reach Firebase. Please try '
+        'again.\nCode: ${e.code}';
+  }
+  return 'Something went wrong during Admin sign-in. Please try '
+      'again.\nCode: internal';
 }
 
 void _cacheClaims(Map<String, dynamic>? claims, String email) {
@@ -158,6 +205,14 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
 
   AdminAuthGateway get _gw => widget.gateway ?? FirebaseAdminAuthGateway();
 
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
   Future<void> _login() async {
     final email = _email.text.trim();
     if (!email.contains('@') || _password.text.isEmpty) {
@@ -199,15 +254,54 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
       }
     } on AdminCallException catch (e) {
       if (!mounted) return;
-      if (e.code == 'not-found' || e.code == 'unavailable') {
-        // Functions not deployed yet: never lock the owner out.
-        adminSnack(context,
-            'The authenticator server is not ready yet, so the dashboard is opening with your password only.');
-        AdminSession.markUnlocked();
-        context.go('/admin');
-      } else {
-        setState(() => _error = e.message);
+      // Functions not deployed (Spark plan): Android reports
+      // not-found/unavailable, web reports a bare internal. Never
+      // lock the owner out for that: re-check the admin role claim
+      // directly (fresh ID token) plus a rules-gated Firestore read,
+      // exactly like the Spark direct-write path, and open with
+      // password + role only. A permission/step-up refusal from a
+      // deployed function is never bypassed this way.
+      final undeployed = e.code == 'not-found' ||
+          e.code == 'unavailable' ||
+          e.code == 'deadline-exceeded' ||
+          (kIsWeb && (e.code == 'internal' || e.code == 'unknown'));
+      if (!undeployed) {
+        setState(() => _error = plainAdminAuthError(e));
+        return;
       }
+      final claims = await _gw.refreshClaims();
+      if (!mounted) return;
+      if (claims?['adminRole'] == null) {
+        setState(() => _step = _LoginStep.denied);
+        return;
+      }
+      _cacheClaims(claims, _email.text.trim());
+      ref.invalidate(adminClaimsProvider);
+      // Direct Firestore check: the rules only let an admin-claim
+      // account read the users collection. A refusal here does not
+      // override the claim (the claim is what the rules enforce),
+      // but a successful read proves the web Firestore path works.
+      try {
+        await FirebaseFirestore.instance
+            .collection('users')
+            .limit(1)
+            .get()
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        // Claim check above already passed; dashboard reads will
+        // surface any real Firestore problem with their own codes.
+      }
+      if (!mounted) return;
+      AdminSession.totpEnrolled = false;
+      adminSnack(
+          context,
+          'The authenticator server is not deployed yet (Code: ${e.code}), '
+          'so the dashboard is opening with your password and admin '
+          'role check only.');
+      AdminSession.markUnlocked();
+      context.go('/admin');
+    } catch (e) {
+      if (mounted) setState(() => _error = plainAdminAuthError(e));
     }
   }
 
@@ -365,6 +459,15 @@ class _OwnerSetupState extends ConsumerState<OwnerSetupScreen> {
   String? _error;
 
   AdminAuthGateway get _gw => widget.gateway ?? FirebaseAdminAuthGateway();
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    _confirm.dispose();
+    _setupCode.dispose();
+    super.dispose();
+  }
 
   Future<void> _submit() async {
     final email = _email.text.trim();
@@ -527,6 +630,7 @@ class _TotpEnrollState extends ConsumerState<TotpEnrollScreen> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _code.dispose();
     super.dispose();
   }
 
@@ -603,24 +707,28 @@ class _TotpEnrollState extends ConsumerState<TotpEnrollScreen> {
   /// authenticator code. Count down to the next 30-second window and
   /// only then enable Continue.
   void _startNextCodeCountdown() {
-    void tick() {
-      final now = DateTime.now();
-      final intoWindow = now.second % 30;
-      final left = 30 - intoWindow;
-      if (mounted) setState(() => _secondsToNextCode = left);
-      if (left <= 1) {
-        // Crossed into the next window on the following tick.
-      }
+    // Wall-clock based: seconds left in the current 30-second TOTP
+    // window, recomputed every tick. At a window boundary the next
+    // code is already available (0), and a throttled background tab
+    // can never leave the countdown stuck on a stale number.
+    int remaining() {
+      final intoWindow = DateTime.now().second % 30;
+      return intoWindow == 0 ? 0 : 30 - intoWindow;
     }
 
-    tick();
     _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      final now = DateTime.now();
-      final left = 30 - (now.second % 30);
-      if (!mounted) return;
-      setState(() => _secondsToNextCode = left == 30 ? 0 : left);
-      if (_secondsToNextCode == 0) _ticker?.cancel();
+    if (mounted) setState(() => _secondsToNextCode = remaining());
+    if (_secondsToNextCode == 0) return;
+    _ticker = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      final left = remaining();
+      if (left != _secondsToNextCode) {
+        setState(() => _secondsToNextCode = left);
+      }
+      if (left == 0) t.cancel();
     });
   }
 
@@ -707,7 +815,7 @@ class _TotpEnrollState extends ConsumerState<TotpEnrollScreen> {
                         const SizedBox(height: 18),
                         PrimaryButton(
                             label: _demo
-                                ? 'Demo — confirmation will work after server setup'
+                                ? 'Confirmation will work after server setup'
                                 : 'Confirm authenticator',
                             trailing: Icons.check,
                             loading: _busy,
@@ -798,6 +906,12 @@ class _TotpVerifyState extends ConsumerState<TotpVerifyScreen> {
   String? _error;
 
   AdminAuthGateway get _gw => widget.gateway ?? FirebaseAdminAuthGateway();
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
 
   Future<void> _verify() async {
     final code = _code.text.trim().replaceAll(' ', '');

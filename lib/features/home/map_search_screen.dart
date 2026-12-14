@@ -1,13 +1,12 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../core/data/providers.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/location/place_suggestions.dart';
 import '../../core/location/suggestion_dropdown.dart';
 import '../../core/models/models.dart';
@@ -27,11 +26,9 @@ import 'home_screens.dart' show CustomerNav, WorkerCard;
 /// pins with price labels, tap-a-pin bottom-sheet card, draggable nearby
 /// list synced with the markers, my-location button and zoom controls.
 ///
-/// Data: real approved workers from Firestore are always primary. Only
-/// when there are zero real workers (live-but-empty, or the server cannot
-/// be reached) do demo workers appear, in their own labelled "Demo
-/// workers" section below the real empty/offline state — never mixed into
-/// the real list. Real data replaces them automatically once it arrives.
+/// Data: real approved workers from Firestore only. When there are
+/// none yet, or the server cannot be reached, a clean empty state
+/// with next actions is shown.
 class MapSearchScreen extends ConsumerStatefulWidget {
   const MapSearchScreen({super.key, this.debugWorkers, this.showTiles = true});
 
@@ -50,7 +47,7 @@ class MapSearchScreen extends ConsumerStatefulWidget {
 /// © CARTO" is shown on the map, per CARTO basemap terms; satellite layer
 /// is Esri World Imagery with its own attribution.
 const _osmTiles =
-    'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
+    'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
 const _esriTiles =
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const _defaultCentre = LatLng(31.4697, 74.2728); // Johar Town, Lahore
@@ -64,6 +61,8 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
   String _query = '';
   bool _satellite = false;
   String? _selectedId;
+  PlaceSuggestion? _selectedPlace; // exact searched place, pinned as-is
+  final _geocoder = PlaceSuggestionService();
   LatLng _centre = _defaultCentre;
   double _zoom = 13.5;
   bool _catInit = false;
@@ -87,11 +86,12 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
     _searchFocus.unfocus();
     setState(() {
       _showSuggestions = false;
-      _centre = place.point;
+      _centre = place.point; // exact selected coordinates, no snapping
+      _selectedPlace = place;
       _query = '';
       _search.clear();
     });
-    _map.move(place.point, 15.5);
+    _map.move(place.point, 16);
   }
 
   List<Worker> _filter(List<Worker> all) {
@@ -149,11 +149,9 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
   Future<void> _searchPlace(String q) async {
     if (q.trim().isEmpty) return;
     try {
-      final r = await locationFromAddress('$q, Pakistan');
+      final r = await _geocoder.search(q.trim(), _centre);
       if (r.isEmpty) return;
-      final ll = LatLng(r.first.latitude, r.first.longitude);
-      setState(() => _centre = ll);
-      _map.move(ll, 14);
+      _goToPlace(r.first);
     } catch (_) {
       // Worker-name/service filtering already applied live; a failed place
       // lookup is not an error state.
@@ -183,7 +181,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
             Row(children: [
               Expanded(
                   child: OutlineButtonX(
-                      label: w.isDemo ? 'Chat (Demo)' : 'Chat',
+                      label: 'Chat',
                       icon: Icons.chat_bubble_outline,
                       onPressed: () {
                         Navigator.pop(sheetContext);
@@ -275,18 +273,12 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
     final connection = ref.watch(connectionStatusProvider);
     final real = widget.debugWorkers ?? async?.valueOrNull ?? const <Worker>[];
     final loading = async?.isLoading ?? false;
-    // Demo only when there are genuinely zero real workers. A search or
-    // category filter that matches no real worker shows "no match", never
-    // demo rows mixed into the real list.
-    final usingDemo = !loading && real.isEmpty;
+    final showEmpty = !loading && real.isEmpty;
     if (async?.hasError == true) {
       logLoadError('map workers', async!.error!);
     }
     final realWorkers = _filter(real);
-    final demoWorkers = usingDemo
-        ? _filter(demoWorkersNear(_centre.latitude, _centre.longitude))
-        : const <Worker>[];
-    final workers = usingDemo ? demoWorkers : realWorkers;
+    final workers = realWorkers;
     final connected = async?.hasError == true
         ? false
         : (connection.valueOrNull?.isConnected ?? false);
@@ -311,6 +303,27 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                 _centre = camera.center;
                 _zoom = camera.zoom;
               },
+              onTap: (tapPosition, point) {
+                // Tap drops the exact pin there and shows its address.
+                _searchFocus.unfocus();
+                setState(() {
+                  _showSuggestions = false;
+                  _centre = point;
+                  _selectedPlace = PlaceSuggestion(
+                      name: coordinatesLabel(point),
+                      address: 'Finding address…',
+                      point: point);
+                });
+                _geocoder.reverse(point).then((r) {
+                  if (mounted && _selectedPlace?.point == point) {
+                    setState(() => _selectedPlace = r ??
+                        PlaceSuggestion(
+                            name: coordinatesLabel(point),
+                            address: 'Exact pinned location',
+                            point: point));
+                  }
+                });
+              },
             ),
             children: [
               if (widget.showTiles)
@@ -318,6 +331,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                   urlTemplate: _satellite ? _esriTiles : _osmTiles,
                   userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
                   subdomains: const ['a', 'b', 'c', 'd'],
+                  retinaMode: !_satellite,
                   maxNativeZoom: 20,
                 )
               else
@@ -363,6 +377,45 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                     ),
                   ]),
                 ),
+                if (_selectedPlace != null)
+                  Marker(
+                    point: _selectedPlace!.point,
+                    width: 48,
+                    height: 48,
+                    alignment: Alignment.topCenter,
+                    child: GestureDetector(
+                      onPanUpdate: (details) {
+                        final camera = _map.camera;
+                        final offset =
+                            camera.latLngToScreenPoint(_selectedPlace!.point);
+                        final moved = camera.pointToLatLng(math.Point(
+                            offset.x + details.delta.dx,
+                            offset.y + details.delta.dy));
+                        setState(() {
+                          _centre = moved;
+                          _selectedPlace = PlaceSuggestion(
+                              name: coordinatesLabel(moved),
+                              address: 'Finding address…',
+                              point: moved);
+                        });
+                      },
+                      onPanEnd: (_) {
+                        final point = _selectedPlace!.point;
+                        _map.move(point, _zoom);
+                        _geocoder.reverse(point).then((r) {
+                          if (mounted && _selectedPlace?.point == point) {
+                            setState(() => _selectedPlace = r ??
+                                PlaceSuggestion(
+                                    name: coordinatesLabel(point),
+                                    address: 'Exact pinned location',
+                                    point: point));
+                          }
+                        });
+                      },
+                      child: const Icon(Icons.location_on,
+                          size: 48, color: Color(0xFFD93025)),
+                    ),
+                  ),
                 for (final w in workers)
                   if (w.lat != 0 || w.lng != 0)
                     Marker(
@@ -530,11 +583,6 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                   ],
                 ),
               ),
-              if (usingDemo)
-                const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                        padding: EdgeInsets.only(top: 8), child: DemoBadge())),
             ]),
           ),
         ),
@@ -627,6 +675,51 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                     fontSize: 10, color: AppColors.textSecondary)),
           ),
         ),
+        if (_selectedPlace != null && !_showSuggestions)
+          Positioned(
+            left: 14,
+            right: 86,
+            top: MediaQuery.of(context).padding.top + 76,
+            child: Material(
+              elevation: 4,
+              borderRadius: BorderRadius.circular(14),
+              color: Colors.white,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(children: [
+                  const Icon(Icons.location_on,
+                      color: Color(0xFFD93025), size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_selectedPlace!.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 13.5)),
+                          Text(
+                              _selectedPlace!.address.isEmpty
+                                  ? coordinatesLabel(_selectedPlace!.point)
+                                  : _selectedPlace!.address,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.textSecondary)),
+                        ]),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: 'Clear pin',
+                    onPressed: () => setState(() => _selectedPlace = null),
+                  ),
+                ]),
+              ),
+            ),
+          ),
         if (_showSuggestions)
           Positioned(
             left: 14,
@@ -684,7 +777,6 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                         style: const TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
-                  if (usingDemo) const DemoBadge(),
                   const SizedBox(width: 6),
                   Container(
                     padding:
@@ -710,52 +802,33 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                   const Padding(
                       padding: EdgeInsets.all(24),
                       child: Center(child: CircularProgressIndicator()))
-                else if (!usingDemo && realWorkers.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text(
-                        'No live workers match this search. Try another name or service.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textSecondary)),
-                  )
-                else if (!usingDemo)
-                  for (final w in realWorkers)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child:
-                          WorkerCard(w: w, onRequest: () => _openWorkerCard(w)),
-                    )
-                else ...[
-                  // Real state first, demo section below it (v5.1.8).
-                  NoLiveWorkersCard(
-                    compact: true,
+                else if (showEmpty)
+                  _NoWorkersCard(
                     connected: connected,
                     category: _cat,
                     errorLabel: loadErrorLabel,
                     onPostRequest: () => context.push('/request/new'),
                     onBecomeWorker: () => context.push('/worker/profile'),
-                    onRetry: () {
+                    onRefresh: () {
                       ref.invalidate(connectionStatusProvider);
                       ref.invalidate(workersProvider('All'));
                     },
-                  ),
-                  const DemoSectionHeader(compact: true),
-                  if (demoWorkers.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text(
-                          'No demo workers match this search. Try another name or service.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: AppColors.textSecondary)),
-                    )
-                  else
-                    for (final w in demoWorkers)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: WorkerCard(
-                            w: w, onRequest: () => _openWorkerCard(w)),
-                      ),
-                ],
+                  )
+                else if (realWorkers.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text(
+                        'No workers match this search. Try another name or service.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.textSecondary)),
+                  )
+                else
+                  for (final w in realWorkers)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child:
+                          WorkerCard(w: w, onRequest: () => _openWorkerCard(w)),
+                    ),
                 const SizedBox(height: 4),
                 PrimaryButton(
                     label: 'Post a request',
@@ -772,6 +845,83 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
         ),
       ]),
       bottomNavigationBar: const CustomerNav(index: 1),
+    );
+  }
+}
+
+/// Clean empty state when no approved workers are listed yet, or
+/// the server could not be reached. Real next actions only.
+class _NoWorkersCard extends StatelessWidget {
+  const _NoWorkersCard({
+    required this.connected,
+    required this.category,
+    required this.onPostRequest,
+    required this.onBecomeWorker,
+    required this.onRefresh,
+    this.errorLabel,
+  });
+  final bool connected;
+  final String category;
+  final String? errorLabel;
+  final VoidCallback onPostRequest, onBecomeWorker, onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = category == 'All' ? '' : ' for $category';
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.border)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(connected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+              size: 22, color: AppColors.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+                connected
+                    ? 'No workers listed yet'
+                    : 'Workers could not be loaded',
+                style: const TextStyle(
+                    fontSize: 15.5, fontWeight: FontWeight.w700)),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Text(
+          connected
+              ? 'You are connected, but no approved workers are listed'
+                  '$scope near you yet. Post a request and workers can '
+                  'send you offers, or join as a worker yourself.'
+              : 'The server could not be reached, so workers cannot be '
+                  'shown right now. Check your internet connection and '
+                  'refresh.',
+          style: const TextStyle(
+              color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+        ),
+        if (errorLabel != null) ...[
+          const SizedBox(height: 6),
+          Text(errorLabel!,
+              style: const TextStyle(
+                  color: AppColors.textSecondary, fontSize: 12)),
+        ],
+        const SizedBox(height: 14),
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          FilledButton.icon(
+              onPressed: onPostRequest,
+              icon: const Icon(Icons.post_add_outlined, size: 18),
+              label: const Text('Post a request')),
+          OutlinedButton.icon(
+              onPressed: onBecomeWorker,
+              icon: const Icon(Icons.handyman_outlined, size: 18),
+              label: const Text('Become a worker')),
+          TextButton.icon(
+              onPressed: onRefresh,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Refresh')),
+        ]),
+      ]),
     );
   }
 }

@@ -70,8 +70,8 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
             )
           : profile.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              // Backend not set up: profile still renders from the signed-in
-              // account with a retry banner, never a dead end (v5.1.1).
+              // Profile still renders from the signed-in account when
+              // the live document cannot be loaded.
               error: (e, _) {
                 logLoadError('profile', e);
                 return _body(null, loadFailed: true);
@@ -118,21 +118,15 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
       );
       return ListView(padding: const EdgeInsets.all(16), children: [
         if (loadFailed) ...[
-          // The signed-in account below is real, never demo: say plainly
-          // that the live profile document could not be loaded (v5.1.8).
-          InfoBanner(
+          const InfoBanner(
             margin: EdgeInsets.zero,
             icon: Icons.cloud_off_outlined,
             message: 'Your live profile could not be loaded from the '
                 'server. Your signed-in account details are shown below.',
-            onRetry: () {
-              ref.invalidate(connectionStatusProvider);
-              ref.invalidate(myProfileProvider);
-            },
           ),
           const SizedBox(height: 12),
         ],
-        // Header: the user's OWN name/photo (v5.1.5), never demo data.
+        // Header: the user's own name/photo.
         ListenableBuilder(
           listenable: LocalProfile.instance,
           builder: (_, __) {

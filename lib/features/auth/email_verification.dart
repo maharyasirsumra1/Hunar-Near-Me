@@ -5,22 +5,20 @@ import 'profile_sync.dart';
 
 /// Dual verification (user change request, 12 Dec 2026, superseding the
 /// SRS v5.1 mobile-only registration): register / log in / verify by
-/// e-mail link OR by mobile-number SMS OTP — the user's choice — with
-/// both methods linkable on one account from Profile.
+/// e-mail OTP code OR by mobile-number SMS OTP — the user's choice —
+/// with both methods linkable on one account from Profile. Google
+/// Sign-In is a third option (see google_sign_in.dart).
 ///
-/// How it fits the existing account shape: sign-up links the password
-/// through a synthetic e-mail (`<digits>@users.hunarnearme.app`), so the
-/// account already has Firebase's single e-mail/password provider.
-/// Linking a second e-mail credential would fail with
-/// `provider-already-linked`, so adding a real e-mail uses
-/// [User.verifyBeforeUpdateEmail]: Firebase mails a verification link to
-/// the real address and only swaps the account e-mail (synthetic -> real,
-/// password unchanged) once the user taps that link. Until then nothing
-/// changes and mobile + password login keeps working exactly as before.
-/// After the swap the same password works with the real e-mail, so login
-/// accepts "mobile number or e-mail"; the SMS-code flows are untouched.
-/// Accounts with no password provider at all (OTP-only) instead link an
-/// [EmailAuthProvider] credential and get [User.sendEmailVerification].
+/// How it fits the existing account shape: mobile sign-up links the
+/// password through a synthetic e-mail (`<digits>@users.hunarnearme.app`),
+/// so the account already has Firebase's single e-mail/password
+/// provider. Adding a real e-mail is proved with the 6-digit code from
+/// the OTP backend (email_otp_service.dart) and recorded on the profile
+/// as `pendingEmail` + `emailOtpVerified`; the Firebase Auth account
+/// e-mail itself is not swapped, so mobile + password login keeps
+/// working exactly as before. E-mail-first accounts are created with
+/// the real e-mail + password and proved with the same code before the
+/// profile is created.
 class Emails {
   static const syntheticDomain = 'users.hunarnearme.app';
 
@@ -76,9 +74,8 @@ String mapEmailError(String? code, [String? message]) {
     case 'requires-recent-login':
       return 'For your safety, enter your password to continue.';
     case 'operation-not-allowed':
-      return 'E-mail verification is not set up yet: e-mail sign-in is '
-          'switched off for this app, so no mail was sent. '
-          'Please contact support.';
+      return 'E-mail sign-in is not set up yet for this app, so this '
+          'could not be completed. Please contact support.';
     case 'too-many-requests':
       return 'Too many attempts. Wait a few minutes and try again.';
     case 'network-request-failed':
@@ -113,7 +110,7 @@ abstract class EmailAuthGateway {
   bool get hasPasswordProvider;
 
   /// E-mail-first registration: creates the account; the caller then
-  /// sends the verification mail and gates profile creation on it.
+  /// mails a 6-digit OTP code and gates profile creation on it.
   Future<void> createEmailAccount(String email, String password);
 
   Future<void> signInWithEmailPassword(String email, String password);
@@ -123,24 +120,16 @@ abstract class EmailAuthGateway {
   /// or replaces the linked number when one is already linked.
   Future<void> linkPhoneCredential(Object credential);
 
-  /// Mails a verification link to [email]; the account e-mail changes to
-  /// it only after the link is tapped (verifyBeforeUpdateEmail).
-  Future<void> verifyBeforeUpdateEmail(String email);
-
-  /// Links an e-mail + password credential (accounts with no password
-  /// provider yet), then the caller sends the verification mail.
+  /// Links an e-mail + password credential (the synthetic login
+  /// e-mail at mobile sign-up).
   Future<void> linkEmailCredential(String email, String password);
 
-  /// Verification mail to the current account e-mail.
-  Future<void> sendEmailVerification();
-
-  /// Refreshes the account from Firebase (picks up a tapped link).
+  /// Refreshes the account from Firebase (picks up provider changes
+  /// such as a Google sign-in on another device).
   Future<void> reloadAccount();
 
-  /// Forces a fresh ID token. REQUIRED after reload() picks up a
-  /// tapped verification link: without it Firestore rules still see
-  /// the stale email_verified=false claim and deny profile writes
-  /// (v5.1.3 field bug).
+  /// Forces a fresh ID token so Firestore rules see current claims
+  /// (email_verified / phone_number) instead of stale ones.
   Future<void> refreshIdToken();
 
   /// Re-authenticates with the account password (requires-recent-login).
@@ -216,16 +205,9 @@ class FirebaseEmailAuthGateway implements EmailAuthGateway {
       false;
 
   @override
-  Future<void> verifyBeforeUpdateEmail(String email) =>
-      _user.verifyBeforeUpdateEmail(email);
-
-  @override
   Future<void> linkEmailCredential(String email, String password) =>
       _user.linkWithCredential(
           EmailAuthProvider.credential(email: email, password: password));
-
-  @override
-  Future<void> sendEmailVerification() => _user.sendEmailVerification();
 
   @override
   Future<void> reloadAccount() => _user.reload();
@@ -284,17 +266,6 @@ class FirebaseEmailAuthGateway implements EmailAuthGateway {
 
 enum EmailCheckResult { verified, verifiedSyncPending, notYet }
 
-/// Thrown when the UI must collect the account password first:
-/// `requires-recent-login` (re-authenticate, then retry) or
-/// `password-required` (no password provider yet; the password the user
-/// sets becomes the account password for the linked e-mail).
-class EmailPasswordNeeded implements Exception {
-  const EmailPasswordNeeded(this.code);
-  final String code;
-  @override
-  String toString() => 'EmailPasswordNeeded($code)';
-}
-
 class EmailVerificationService {
   EmailVerificationService({EmailAuthGateway? gateway})
       : _gateway = gateway ?? FirebaseEmailAuthGateway();
@@ -313,16 +284,15 @@ class EmailVerificationService {
   bool get accountEmailVerified => _gateway.accountEmailVerified;
   String? get accountPhone => _gateway.accountPhone;
 
-  /// E-mail-first registration: create the account and mail the
-  /// verification link. The Firestore profile is created only after
-  /// [checkVerified] passes (see AuthRepository.createProfileForCurrentUser).
+  /// E-mail-first registration: create the account only. The caller
+  /// then mails a 6-digit OTP code (email_otp_service.dart) and the
+  /// Firestore profile is created only after that code is verified.
   Future<void> registerWithEmail(String rawEmail, String password) async {
     final email = Emails.normalize(rawEmail);
     if (!Emails.isValid(email)) {
       throw FirebaseAuthException(code: 'invalid-email');
     }
     await _gateway.createEmailAccount(email, password);
-    await _gateway.sendEmailVerification();
   }
 
   Future<void> signInWithEmail(String rawEmail, String password) =>
@@ -330,9 +300,8 @@ class EmailVerificationService {
 
   Future<void> signOut() => _gateway.signOut();
 
-  /// Links an e-mail + password credential directly (synthetic login
-  /// e-mail at mobile sign-up; real e-mail for OTP-only accounts goes
-  /// through [addOrChangeEmail]).
+  /// Links an e-mail + password credential directly (the synthetic
+  /// login e-mail at mobile sign-up).
   Future<void> linkEmailCredential(String email, String password) =>
       _gateway.linkEmailCredential(email, password);
 
@@ -362,62 +331,23 @@ class EmailVerificationService {
     return (e == null || Emails.isSynthetic(e)) ? null : e;
   }
 
-  /// Adds or changes the e-mail and mails the verification link.
-  /// On success the profile records the pending address as unverified;
-  /// it flips to verified only when [checkVerified] sees Firebase agree.
-  /// Throws [EmailPasswordNeeded] when a password must be collected, or
-  /// [FirebaseAuthException] for other failures (map with [mapEmailError]).
+  /// Records an e-mail the user is about to prove with an OTP code.
+  /// The address is stored as `pendingEmail` (never as the verified
+  /// `email` field, which the rules reserve for token-verified
+  /// addresses); after the code checks out, the profile writer marks
+  /// `emailOtpVerified`. Best-effort: no profile document yet, or
+  /// rules not deployed, must not block sending the code.
   Future<void> addOrChangeEmail(String rawEmail, {String? password}) async {
     final email = Emails.normalize(rawEmail);
     if (!Emails.isValid(email)) {
       throw FirebaseAuthException(code: 'invalid-email');
     }
     try {
-      await _sendVerification(email, password: password);
-    } on FirebaseAuthException catch (e) {
-      if (e.code == 'requires-recent-login' && password != null) {
-        await _gateway.reauthenticate(password);
-        await _sendVerification(email, password: password);
-      } else if (e.code == 'requires-recent-login') {
-        throw const EmailPasswordNeeded('requires-recent-login');
-      } else {
-        rethrow;
-      }
-    }
-    try {
       await _gateway.writePendingEmail(email);
+      lastSyncErrorCode = null;
     } catch (e) {
-      // The mail is sent; recording the pending address is best-effort
-      // (no profile document yet, or rules not deployed).
       lastSyncErrorCode = errorCodeOf(e);
     }
-  }
-
-  Future<void> _sendVerification(String email, {String? password}) async {
-    if (_gateway.hasPasswordProvider) {
-      // Password provider already linked (synthetic or real e-mail):
-      // verify-then-swap is the only path Firebase allows.
-      await _gateway.verifyBeforeUpdateEmail(email);
-    } else {
-      if (password == null) {
-        throw const EmailPasswordNeeded('password-required');
-      }
-      await _gateway.linkEmailCredential(email, password);
-      await _gateway.sendEmailVerification();
-    }
-  }
-
-  /// Re-sends the verification mail for a pending address. If the pending
-  /// address already is the account e-mail (linked but unverified), the
-  /// plain verification mail is re-sent; otherwise the verify-then-swap
-  /// mail is sent again.
-  Future<void> resendVerification(String rawEmail, {String? password}) async {
-    final email = Emails.normalize(rawEmail);
-    if (_gateway.accountEmail == email && !_gateway.accountEmailVerified) {
-      await _gateway.sendEmailVerification();
-      return;
-    }
-    await addOrChangeEmail(email, password: password);
   }
 
   /// Reloads the account; if Firebase now reports a verified real e-mail,
@@ -456,8 +386,8 @@ class EmailVerificationService {
     }
   }
 
-  /// Best-effort profile sync for users who tapped the mail link outside
-  /// the verify screen: if the account e-mail is real and verified but
+  /// Best-effort profile sync for accounts whose e-mail became
+  /// verified outside the verify screen (e.g. Google sign-in): if the account e-mail is real and verified but
   /// the profile document still says otherwise, fix the document.
   /// Returns true when a write happened. Never throws.
   Future<bool> syncProfileFromAccount({

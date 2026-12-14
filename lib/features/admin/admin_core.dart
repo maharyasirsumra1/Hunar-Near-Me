@@ -18,7 +18,6 @@ import '../../core/data/journey_logic.dart'
         workerApprovable;
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 
 /// Shared admin plumbing (v5.1.2): session lock, role gate, step-up
@@ -597,10 +596,10 @@ Future<bool> adminCall(
 // ------------------------------------------------------------ step-up
 
 /// Password step-up: re-enter the admin password (SRS FR-SENS-02).
-/// In demo mode (no Firebase) there is nothing real to protect, so
-/// demo actions are not blocked behind a password that cannot exist.
+/// With no backend connected there is no admin session to confirm,
+/// so sensitive actions stay blocked until sign-in.
 Future<bool> stepUp(BuildContext context) async {
-  if (!adminBackendReady) return true;
+  if (!adminBackendReady) return false;
   final user = FirebaseAuth.instance.currentUser;
   if (user == null || user.email == null) return false;
   final c = TextEditingController();
@@ -837,9 +836,8 @@ bool adminAccessAllowed(
 
 /// Role gate. The real protection is on the server (Cloud Functions +
 /// Firestore rules); this only hides screens the account may not open
-/// (SRS FR-ADM-M1, M3). With no Firebase backend at all it opens in
-/// clearly-labelled demo mode so the owner can preview the dashboard
-/// before setup — demo data only, nothing real is reachable.
+/// (SRS FR-ADM-M1, M3). With no backend connected, or no admin role
+/// on the account, a clean sign-in state is shown instead.
 class AdminGate extends ConsumerWidget {
   const AdminGate(
       {super.key,
@@ -861,11 +859,7 @@ class AdminGate extends ConsumerWidget {
             const Scaffold(body: Center(child: CircularProgressIndicator())),
         error: (_, __) => const _AdminDenied(),
         data: (claims) {
-          if (claims == null && !adminBackendReady) {
-            AdminSession.role = 'superAdmin';
-            AdminSession.modules = const ['demo'];
-            return SecureScreen(child: Builder(builder: builder));
-          }
+          if (!adminBackendReady) return const _AdminDenied();
           if (!adminAccessAllowed(claims, module, superAdminOnly)) {
             return const _AdminDenied();
           }
@@ -940,10 +934,7 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _ch.invokeMethod('enable').catchError((_) {});
-    if (!adminBackendReady) {
-      // Demo preview: nothing real to lock.
-      AdminSession.locked = false;
-    } else if (AdminSession.expired) {
+    if (AdminSession.expired) {
       AdminSession.lock();
     }
   }
@@ -1018,7 +1009,17 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
     PreferredSize(
       preferredSize: const Size.fromHeight(92),
       child: Container(
-        color: AppColors.primaryPressed,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF0B6B3A), AppColors.primaryPressed],
+          ),
+          boxShadow: [
+            BoxShadow(
+                blurRadius: 14, offset: Offset(0, 4), color: Color(0x2A0A5C35))
+          ],
+        ),
         child: SafeArea(
           bottom: false,
           child: Padding(
@@ -1046,8 +1047,9 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 21,
-                              fontWeight: FontWeight.w700)),
+                              fontSize: 22,
+                              letterSpacing: -0.3,
+                              fontWeight: FontWeight.w800)),
                       const SizedBox(height: 8),
                       Row(children: [
                         Flexible(
@@ -1123,12 +1125,21 @@ class AdminSectionTitle extends StatelessWidget {
   final Widget? trailing;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 18, bottom: 8),
+        padding: const EdgeInsets.only(top: 22, bottom: 10),
         child: Row(children: [
+          Container(
+              width: 4,
+              height: 18,
+              decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  borderRadius: BorderRadius.circular(2))),
+          const SizedBox(width: 9),
           Expanded(
               child: Text(text,
                   style: const TextStyle(
-                      fontWeight: FontWeight.w700, fontSize: 15))),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15.5,
+                      letterSpacing: -0.2))),
           if (trailing != null) trailing!,
         ]),
       );
@@ -1165,36 +1176,77 @@ class AdminKpiCard extends StatelessWidget {
   final bool warn;
   final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Card(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                      color: warn ? const Color(0xFFFFF3D6) : AppColors.tint,
-                      borderRadius: BorderRadius.circular(11)),
-                  child: Icon(icon,
-                      size: 20,
-                      color:
-                          warn ? const Color(0xFFB26A00) : AppColors.primary)),
-              const SizedBox(height: 8),
-              Text(value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 21, fontWeight: FontWeight.w700)),
-              Text(label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 12, color: AppColors.textSecondary)),
-            ]),
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+              color: warn ? const Color(0xFFF2D38A) : AppColors.border),
+          boxShadow: const [
+            BoxShadow(
+                blurRadius: 12, offset: Offset(0, 4), color: Color(0x0F1F2937))
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: warn
+                                      ? const [
+                                          Color(0xFFFFF3D6),
+                                          Color(0xFFFFE3A3)
+                                        ]
+                                      : const [
+                                          AppColors.tint,
+                                          Color(0xFFCFEBDB)
+                                        ]),
+                              borderRadius: BorderRadius.circular(12)),
+                          child: Icon(icon,
+                              size: 20,
+                              color: warn
+                                  ? const Color(0xFFB26A00)
+                                  : AppColors.primary)),
+                      const Spacer(),
+                      if (warn)
+                        Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                                color: AppColors.warning,
+                                shape: BoxShape.circle)),
+                    ]),
+                    const SizedBox(height: 10),
+                    Text(value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 24,
+                            letterSpacing: -0.5,
+                            fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text(label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12,
+                            height: 1.25,
+                            color: AppColors.textSecondary)),
+                  ]),
+            ),
           ),
         ),
       );
@@ -1400,15 +1452,11 @@ class AdminContactLine extends StatelessWidget {
   }
 }
 
-/// Title row for a demo item: name + Demo badge, never overflowing.
-Widget adminDemoTitle(String title) => Row(children: [
-      Expanded(
-          child: Text(title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700))),
-      const Padding(padding: EdgeInsets.only(left: 6), child: DemoBadge()),
-    ]);
+/// Card title text: bold, one line, never overflowing.
+Widget adminTitle(String title) => Text(title,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15));
 
 /// Module list tile used on Dashboard quick actions and More.
 class AdminModuleTile extends StatelessWidget {
@@ -1426,9 +1474,22 @@ class AdminModuleTile extends StatelessWidget {
   final bool superOnly;
   @override
   Widget build(BuildContext context) => Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: AppColors.border)),
         child: ListTile(
-          leading: Icon(icon, color: AppColors.primary),
-          title: Text(title),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          leading: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                  color: AppColors.tint,
+                  borderRadius: BorderRadius.circular(12)),
+              child: Icon(icon, color: AppColors.primary, size: 21)),
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: subtitle == null
               ? (superOnly ? const Text('SuperAdmin only') : null)
               : Text(subtitle!),
@@ -1450,7 +1511,7 @@ String adminRoleLabel(String? role) => switch (role) {
 /// Registration-fee state for one worker, always visible to the
 /// admin: Paid / Pending / Unpaid / Payment rejected / Fee waived,
 /// with amount, method, reference and date when a payment exists.
-/// Simulated/demo payments are labelled simulated.
+/// Simulated payments are labelled simulated.
 class AdminFeeStatusLine extends StatelessWidget {
   const AdminFeeStatusLine({super.key, required this.worker, this.payment});
   final Map<String, dynamic> worker;
@@ -1538,7 +1599,7 @@ class AdminWorkerFeeLine extends StatelessWidget {
 
 /// Whether the signed-in admin may open [module] (for menus).
 bool adminCan(String module, {bool superOnly = false}) {
-  if (!adminBackendReady) return true; // demo preview shows everything
+  if (!adminBackendReady) return false;
   if (AdminSession.role == 'superAdmin') return true;
   if (superOnly) return false;
   // Claim module names (set by Cloud Functions) and menu names for
@@ -1558,3 +1619,193 @@ bool adminCan(String module, {bool superOnly = false}) {
   return AdminSession.modules.contains(module) ||
       AdminSession.modules.contains(aliases[module]);
 }
+
+// ------------------------------------------------------------ dashboard data
+
+/// Live dashboard numbers, read from Firestore by the dashboard
+/// screen. [AdminDashboardData.empty] is the clean zero state shown
+/// before anything has been recorded.
+class AdminDashboardData {
+  const AdminDashboardData({
+    required this.totalUsers,
+    required this.customers,
+    required this.workers,
+    required this.pendingApprovals,
+    required this.pendingPayments,
+    required this.openRequests,
+    required this.activeBookings,
+    required this.completedJobs,
+    required this.feesCollected,
+    required this.requestsLast7Days,
+    required this.requestsByCategory,
+    required this.activity,
+    this.partialNote = '',
+  });
+
+  final int totalUsers;
+  final int customers;
+  final int workers;
+  final int pendingApprovals;
+  final int pendingPayments;
+  final int openRequests;
+  final int activeBookings;
+  final int completedJobs;
+  final num feesCollected;
+
+  /// (day label, count) oldest to today.
+  final List<(String, num)> requestsLast7Days;
+
+  /// (category, count) largest first.
+  final List<(String, num)> requestsByCategory;
+
+  /// (title, subtitle) recent activity rows.
+  final List<(String, String)> activity;
+
+  /// Set when some real counts could not be read (module not
+  /// granted / rules not deployed): shown plainly above the KPIs so
+  /// a partial dashboard is never mistaken for complete data.
+  final String partialNote;
+
+  static const empty = AdminDashboardData(
+    totalUsers: 0,
+    customers: 0,
+    workers: 0,
+    pendingApprovals: 0,
+    pendingPayments: 0,
+    openRequests: 0,
+    activeBookings: 0,
+    completedJobs: 0,
+    feesCollected: 0,
+    requestsLast7Days: [
+      ('Mon', 0),
+      ('Tue', 0),
+      ('Wed', 0),
+      ('Thu', 0),
+      ('Fri', 0),
+      ('Sat', 0),
+      ('Sun', 0),
+    ],
+    requestsByCategory: [],
+    activity: [],
+  );
+}
+
+/// Clean empty / sign-in state for admin modules: shown when the
+/// backend is not connected or a list could not be loaded. No
+/// placeholder rows are ever mixed into real admin data.
+class AdminEmptyState extends StatelessWidget {
+  const AdminEmptyState({
+    super.key,
+    this.icon = Icons.cloud_off_outlined,
+    this.title = 'Nothing to show yet',
+    this.subtitle =
+        'Sign in with your admin account and check your connection. '
+            'Live records will appear here.',
+    this.onRefresh,
+    this.showLogin = true,
+  });
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onRefresh;
+  final bool showLogin;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: const BoxDecoration(
+                  color: AppColors.tint, shape: BoxShape.circle),
+              child: Icon(icon, size: 40, color: AppColors.primary),
+            ),
+            const SizedBox(height: 16),
+            Text(title,
+                textAlign: TextAlign.center,
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Text(subtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: AppColors.textSecondary, height: 1.4)),
+            if (onRefresh != null) ...[
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                  onPressed: onRefresh,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Load again')),
+            ],
+            if (showLogin) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                  onPressed: () => context.go('/admin-login'),
+                  icon: const Icon(Icons.lock_outline, size: 18),
+                  label: const Text('Admin login')),
+            ],
+          ]),
+        ),
+      );
+}
+
+/// Small notice card above a module list (for example when saved
+/// values could not be read). Plain wording, optional refresh.
+class AdminNotice extends StatelessWidget {
+  const AdminNotice({super.key, required this.message, this.onRefresh});
+  final String message;
+  final VoidCallback? onRefresh;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+            color: const Color(0xFFFFF8E6),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE8C877))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.info_outline, size: 20, color: Color(0xFF9A6B00)),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(message,
+                  style: const TextStyle(fontSize: 13, height: 1.4))),
+          if (onRefresh != null)
+            TextButton.icon(
+              onPressed: onRefresh,
+              icon: const Icon(Icons.refresh, size: 17),
+              label: const Text('Refresh'),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            ),
+        ]),
+      );
+}
+
+/// Admin module names an account can be granted (mirrors the
+/// server-side module list).
+const adminModuleNames = [
+  'dashboard',
+  'approvals',
+  'payments',
+  'users',
+  'workers',
+  'requests',
+  'bookings',
+  'categories',
+  'locations',
+  'support',
+  'announcements',
+  'analytics',
+  'settings',
+];
+
+/// Admin role names (mirrors the server-side role list).
+const adminRoleNames = [
+  'superAdmin',
+  'operations',
+  'paymentsReviewer',
+  'support',
+  'analyst',
+];

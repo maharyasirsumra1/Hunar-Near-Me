@@ -1,18 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/demo/demo_store.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
-import 'admin_demo.dart';
 
 /// Operations admin modules (v5.1.2): requests, bookings, locations,
 /// announcements, review moderation, reports, reported chats, admin
 /// accounts, audit log, system settings and analytics. Three-state
-/// pattern throughout: real data / friendly empty / labelled demo
-/// with working local actions.
+/// pattern throughout: real data, friendly empty, or a clean
+/// sign-in / load-again state.
 
 void _detailSheet(
     BuildContext context, String title, List<(String, String)> rows) {
@@ -78,8 +76,7 @@ class AdminRequestsScreen extends StatefulWidget {
 class _AdminRequestsState extends State<AdminRequestsScreen> {
   String _q = '';
   String _filter = 'all';
-  int _retry = 0;
-  final List<AdminDemoRow> _demo = demoRequests();
+  int _refresh = 0;
 
   static const _filters = [
     ('all', 'All'),
@@ -104,15 +101,13 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
     return adminStr(m, 'areaLabel');
   }
 
-  Widget _card(Map<String, dynamic> m, {required bool isDemo}) {
+  Widget _card(Map<String, dynamic> m) {
     final category = adminStr(m, 'category', 'Request');
     final status = adminStr(m, 'status', 'open');
     return Card(
       child: ListTile(
-        title: isDemo
-            ? adminDemoTitle('$category • ${pkr(adminNum(m, 'proposedPrice'))}')
-            : Text('$category • ${pkr(adminNum(m, 'proposedPrice'))}',
-                style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Text('$category • ${pkr(adminNum(m, 'proposedPrice'))}',
+            style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text([
           adminStr(m, 'description'),
           if (_area(m).isNotEmpty) _area(m),
@@ -146,9 +141,8 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
         ]),
       );
 
-  Widget _list(List<Map<String, dynamic>> rows, {required bool isDemo}) =>
+  Widget _list(List<Map<String, dynamic>> rows) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        if (isDemo) DemoBanner(onRetry: () => setState(() => _retry++)),
         _header(),
         if (rows.isEmpty)
           const Padding(
@@ -158,7 +152,7 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
         for (final m in rows)
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _card(m, isDemo: isDemo)),
+              child: _card(m)),
       ]);
 
   @override
@@ -167,9 +161,9 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Requests', showBack: true),
           body: !adminBackendReady
-              ? _list(_demo.where(_matches).toList(), isDemo: true)
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('requests')
                       .orderBy('createdAt', descending: true)
@@ -178,8 +172,8 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin requests', snap.error!);
-                      return _list(_demo.where(_matches).toList(),
-                          isDemo: true);
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
@@ -196,7 +190,7 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
                         .map((d) => {...d.data(), 'id': d.id})
                         .where(_matches)
                         .toList();
-                    return _list(rows, isDemo: false);
+                    return _list(rows);
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 4),
@@ -215,26 +209,8 @@ class AdminBookingsScreen extends StatefulWidget {
 class _AdminBookingsState extends State<AdminBookingsScreen> {
   String _q = '';
   String _filter = 'all';
-  int _retry = 0;
-  List<AdminDemoRow> get _demo => demoBookings();
+  int _refresh = 0;
   final Map<String, String> _statusOverride = {};
-
-  @override
-  void initState() {
-    super.initState();
-    DemoStore.instance.ensureLoaded();
-    DemoStore.instance.addListener(_onDemoChanged);
-  }
-
-  @override
-  void dispose() {
-    DemoStore.instance.removeListener(_onDemoChanged);
-    super.dispose();
-  }
-
-  void _onDemoChanged() {
-    if (mounted) setState(() {});
-  }
 
   static const _filters = [
     ('all', 'All'),
@@ -253,19 +229,13 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
         .contains(_q.toLowerCase());
   }
 
-  Future<void> _action(
-      Map<String, dynamic> m, String action, bool isDemo) async {
+  Future<void> _action(Map<String, dynamic> m, String action) async {
     final label = action == 'cancel' ? 'Cancel booking' : 'Force complete';
     final reason = await promptReason(context,
         title: '$label?', hint: 'Enter a reason (kept in the record)');
     if (reason == null || !mounted) return;
     final newStatus = action == 'cancel' ? 'cancelled' : 'completed';
-    if (isDemo) {
-      DemoStore.instance
-          .decideQueueItem(adminQueueBookings, '${m['id']}', newStatus);
-      adminSnack(context, 'Demo: booking is now $newStatus.');
-      return;
-    }
+
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _statusOverride['${m['id']}'] = newStatus);
     final ok = await adminCall(context, 'adminBookingAction',
@@ -276,7 +246,7 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
     }
   }
 
-  Widget _card(Map<String, dynamic> m, {required bool isDemo}) {
+  Widget _card(Map<String, dynamic> m) {
     final category = adminStr(m, 'category', 'Booking');
     final status =
         _statusOverride['${m['id']}'] ?? adminStr(m, 'status', 'booked');
@@ -288,11 +258,8 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
-                child: isDemo
-                    ? adminDemoTitle(
-                        '$category • ${pkr(adminNum(m, 'agreedPrice'))}')
-                    : Text('$category • ${pkr(adminNum(m, 'agreedPrice'))}',
-                        style: const TextStyle(fontWeight: FontWeight.w700))),
+                child: Text('$category • ${pkr(adminNum(m, 'agreedPrice'))}',
+                    style: const TextStyle(fontWeight: FontWeight.w700))),
             AdminStatusChip(status),
           ]),
           const SizedBox(height: 4),
@@ -317,12 +284,12 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
                 child: const Text('Details')),
             if (active) ...[
               TextButton(
-                  onPressed: () => _action(m, 'forceComplete', isDemo),
+                  onPressed: () => _action(m, 'forceComplete'),
                   child: const Text('Force complete')),
               TextButton(
                   style:
                       TextButton.styleFrom(foregroundColor: AppColors.danger),
-                  onPressed: () => _action(m, 'cancel', isDemo),
+                  onPressed: () => _action(m, 'cancel'),
                   child: const Text('Cancel')),
             ],
           ]),
@@ -331,9 +298,8 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> rows, {required bool isDemo}) =>
+  Widget _list(List<Map<String, dynamic>> rows) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        if (isDemo) DemoBanner(onRetry: () => setState(() => _retry++)),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Column(children: [
@@ -352,7 +318,7 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
         for (final m in rows)
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _card(m, isDemo: isDemo)),
+              child: _card(m)),
       ]);
 
   @override
@@ -361,9 +327,9 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Bookings', showBack: true),
           body: !adminBackendReady
-              ? _list(_demo.where(_matches).toList(), isDemo: true)
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('bookings')
                       .orderBy('createdAt', descending: true)
@@ -372,8 +338,8 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin bookings', snap.error!);
-                      return _list(_demo.where(_matches).toList(),
-                          isDemo: true);
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
@@ -390,7 +356,7 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
                         .map((d) => {...d.data(), 'id': d.id})
                         .where(_matches)
                         .toList();
-                    return _list(rows, isDemo: false);
+                    return _list(rows);
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 4),
@@ -409,8 +375,8 @@ class AdminLocationsScreen extends StatefulWidget {
 }
 
 class _AdminLocationsState extends State<AdminLocationsScreen> {
-  List<AdminDemoRow>? _areas;
-  bool _isDemo = false;
+  List<Map<String, dynamic>>? _areas;
+  bool _loadFailed = false;
   bool _loading = true;
 
   @override
@@ -422,8 +388,8 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
   Future<void> _load() async {
     if (!adminBackendReady) {
       setState(() {
-        _areas = demoPopularAreas();
-        _isDemo = true;
+        _areas = [];
+        _loadFailed = true;
         _loading = false;
       });
       return;
@@ -436,21 +402,21 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
       final raw = doc.data()?['areas'];
       final areas = raw is List
           ? raw.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList()
-          : <AdminDemoRow>[];
+          : <Map<String, dynamic>>[];
       areas.sort((a, b) =>
           adminNum(a, 'sortOrder').compareTo(adminNum(b, 'sortOrder')));
       if (!mounted) return;
       setState(() {
-        _areas = areas.isEmpty ? demoPopularAreas() : areas;
-        _isDemo = areas.isEmpty;
+        _areas = areas;
+        _loadFailed = false;
         _loading = false;
       });
     } catch (e) {
       logLoadError('admin locations', e);
       if (!mounted) return;
       setState(() {
-        _areas = demoPopularAreas();
-        _isDemo = true;
+        _areas = [];
+        _loadFailed = true;
         _loading = false;
       });
     }
@@ -461,8 +427,9 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
     for (var i = 0; i < areas.length; i++) {
       areas[i]['sortOrder'] = i + 1;
     }
-    if (_isDemo && !adminBackendReady) {
-      adminSnack(context, 'Demo: areas saved on this phone only.');
+    if (!adminBackendReady) {
+      adminSnack(
+          context, 'Sign in with your admin account to save popular areas.');
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
@@ -484,7 +451,7 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
       });
       await auditAdmin('popular_areas_change');
       if (mounted) {
-        setState(() => _isDemo = false);
+        setState(() => _loadFailed = false);
         adminSnack(context, 'Popular areas saved.');
       }
     } catch (e) {
@@ -496,7 +463,7 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
     }
   }
 
-  Future<void> _edit([AdminDemoRow? existing]) async {
+  Future<void> _edit([Map<String, dynamic>? existing]) async {
     final name = TextEditingController(text: adminStr(existing, 'name'));
     final lat = TextEditingController(
         text: existing == null ? '' : '${adminNum(existing, 'lat')}');
@@ -559,7 +526,11 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
           body: _loading
               ? const Center(child: CircularProgressIndicator())
               : ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-                  if (_isDemo) DemoBanner(onRetry: _load),
+                  if (_loadFailed)
+                    AdminNotice(
+                        message: 'Popular areas could not be loaded. '
+                            'Sign in and check your connection.',
+                        onRefresh: _load),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
                     child: Text(
@@ -567,6 +538,12 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
                         'Use up/down to change the order.',
                         style: TextStyle(color: AppColors.textSecondary)),
                   ),
+                  if (_areas!.isEmpty)
+                    const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                            'No popular areas yet. Tap + to add the first one.',
+                            textAlign: TextAlign.center)),
                   for (var i = 0; i < _areas!.length; i++)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -574,11 +551,9 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
                         child: ListTile(
                           leading: const Icon(Icons.place_outlined,
                               color: AppColors.primary),
-                          title: _isDemo
-                              ? adminDemoTitle(adminStr(_areas![i], 'name'))
-                              : Text(adminStr(_areas![i], 'name'),
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700)),
+                          title: Text(adminStr(_areas![i], 'name'),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700)),
                           subtitle: Text(
                               '${adminNum(_areas![i], 'lat')}, ${adminNum(_areas![i], 'lng')}'),
                           trailing:
@@ -662,7 +637,6 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
   final _body = TextEditingController();
   String _segment = 'all';
   bool _busy = false;
-  final List<String> _sentDemo = [];
 
   Future<void> _send() async {
     if (_title.text.trim().isEmpty || _body.text.trim().isEmpty) {
@@ -670,10 +644,10 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
       return;
     }
     if (!adminBackendReady) {
-      setState(() => _sentDemo.insert(
-          0, 'Demo announcement ($_segment): ${_title.text.trim()}'));
-      adminSnack(context,
-          'Demo: announcement simulated; it was not sent to real users.');
+      adminSnack(
+          context,
+          'Sign in with your admin account to send an announcement. '
+          'Nothing was sent.');
       return;
     }
     if (!await confirmAdminAction(context,
@@ -715,7 +689,9 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
           appBar: adminBar(context, 'Announcements', showBack: true),
           body: ListView(padding: const EdgeInsets.all(16), children: [
             if (!adminBackendReady) ...[
-              const DemoBanner(),
+              const AdminNotice(
+                  message: 'Sign in with your admin account to send '
+                      'announcements to real users.'),
               const SizedBox(height: 12),
             ],
             const Text('Who should receive it?',
@@ -739,22 +715,10 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
                 maxLines: 4),
             const SizedBox(height: 16),
             PrimaryButton(
-                label: adminBackendReady
-                    ? 'Send announcement'
-                    : 'Send demo announcement',
+                label: 'Send announcement',
                 trailing: Icons.send_outlined,
                 loading: _busy,
                 onPressed: _busy ? null : _send),
-            for (final s in _sentDemo)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Card(
-                    child: ListTile(
-                  leading: const Icon(Icons.campaign_outlined,
-                      color: AppColors.primary),
-                  title: adminDemoTitle(s),
-                )),
-              ),
           ]),
           bottomNavigationBar: const AdminNav(index: 4),
         ),

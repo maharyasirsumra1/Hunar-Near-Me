@@ -4,45 +4,34 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 
-/// Shared three-state UI (v5.1.1): real data / friendly empty / demo fallback.
-///
-/// A backend that is empty or not set up yet must never dead-end a screen
-/// with "Could not load X" on the user's phone. Errors are logged with their
-/// real code in debug builds only; the user sees a plain English
-/// explanation, a Retry button, and clearly-labelled demo content.
+/// Shared list states (v5.1.12): real data or a clean empty state.
+/// Only real registered users and workers are ever shown. When the
+/// server has nothing (or cannot be reached) the screen says so
+/// plainly with a real next action; nothing sample or placeholder is
+/// rendered instead, and there are no retry banners/buttons — live
+/// streams recover on their own when the connection returns.
 
 void logLoadError(String where, Object error) {
   if (kDebugMode) debugPrint('[$where] load failed: $error');
 }
 
 /// Short, honest label for a load failure, e.g. `Code: permission-denied`.
-/// Shown on the error state so the real cause is never hidden behind one
-/// generic message.
 String describeLoadError(Object error) {
   if (error is FirebaseException) return 'Code: ${error.code}';
   final text = '$error';
   return text.length > 90 ? 'Code: ${text.substring(0, 90)}…' : 'Code: $text';
 }
 
-/// Small amber "Demo" pill shown on every demo item.
+/// Legacy no-op for older call sites outside this scope; renders
+/// nothing. Remove call sites rather than using it.
 class DemoBadge extends StatelessWidget {
   const DemoBadge({super.key});
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-            color: const Color(0xFFFFF3D6),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: const Color(0xFFE8C877))),
-        child: const Text('Demo',
-            style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF9A6B00))),
-      );
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-/// Amber notice banner with an optional Retry action.
+/// Plain notice banner. [onRetry] is accepted for source
+/// compatibility but never rendered.
 class InfoBanner extends StatelessWidget {
   const InfoBanner({
     super.key,
@@ -67,71 +56,33 @@ class InfoBanner extends StatelessWidget {
           Icon(icon, size: 20, color: const Color(0xFF9A6B00)),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(message,
-                style: const TextStyle(fontSize: 13, height: 1.4)),
-          ),
-          if (onRetry != null)
-            TextButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh, size: 17),
-              label: const Text('Retry'),
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-            ),
+              child: Text(message,
+                  style: const TextStyle(fontSize: 13, height: 1.4))),
         ]),
       );
 }
 
-/// Banner above demo content explaining what demo mode is. Pass [message]
-/// when the reason is known (offline vs. no live workers yet) so the banner
-/// never claims the server is unconfigured when it is actually live.
+/// Legacy no-op for older call sites outside this scope.
 class DemoBanner extends StatelessWidget {
   const DemoBanner({super.key, this.onRetry, this.message});
   final VoidCallback? onRetry;
   final String? message;
   @override
-  Widget build(BuildContext context) => InfoBanner(
-        onRetry: onRetry,
-        message: message ??
-            'Demo mode: sample data is shown until server setup is complete.',
-      );
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-/// Heading for the clearly separated demo section that sits BELOW the real
-/// section / real empty state. Demo rows are never mixed into the real list.
+/// Legacy no-op for older call sites outside this scope.
 class DemoSectionHeader extends StatelessWidget {
   const DemoSectionHeader({super.key, this.compact = false});
   final bool compact;
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 0 : 16, 14, compact ? 0 : 16, 8),
-        child: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Text('Demo workers',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                SizedBox(width: 8),
-                DemoBadge(),
-              ]),
-              SizedBox(height: 4),
-              Text(
-                'Sample workers so you can preview the app. They are not real '
-                'people, and chats with them are demo chats.',
-                style:
-                    TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
-              ),
-            ]),
-      );
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-/// The REAL section when there are no live workers to show (v5.1.8).
-///
-/// [connected] true means the server answered and simply has no approved
-/// workers for this category/area yet; false means the server could not be
-/// reached or the read failed ([errorLabel] carries the code). Either way
-/// this card is shown first, with real next actions, and any demo workers
-/// appear in their own labelled section below it.
+/// Workers section when there are no live workers to show.
+/// [connected] true: server answered, none approved for this
+/// category/area yet. False: server unreachable / read failed
+/// ([errorLabel] carries the code). [onRetry] never rendered.
 class NoLiveWorkersCard extends StatelessWidget {
   const NoLiveWorkersCard({
     super.key,
@@ -167,9 +118,7 @@ class NoLiveWorkersCard extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-                connected
-                    ? 'No live workers yet'
-                    : 'Live workers could not be loaded',
+                connected ? 'No workers yet' : 'Workers could not be loaded',
                 style: const TextStyle(
                     fontSize: 15.5, fontWeight: FontWeight.w700)),
           ),
@@ -177,14 +126,12 @@ class NoLiveWorkersCard extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           connected
-              ? 'You are connected to the live server, but no approved '
-                  'workers are listed$scope near you yet. Post a request '
-                  'and workers can send you offers, or join as a worker '
-                  'yourself.'
-              : 'The live server could not be reached, so live workers '
-                  'cannot be shown right now. Check your internet '
-                  'connection and retry. Demo workers are shown below '
-                  'only as a preview.',
+              ? 'No approved workers are listed$scope near you yet. '
+                  'Post a request and registered workers can send you '
+                  'offers, or join as a worker yourself.'
+              : 'The server could not be reached, so workers cannot '
+                  'be shown right now. They will appear here when the '
+                  'connection returns.',
           style: const TextStyle(
               color: AppColors.textSecondary, fontSize: 13, height: 1.45),
         ),
@@ -206,11 +153,6 @@ class NoLiveWorkersCard extends StatelessWidget {
                 onPressed: onBecomeWorker,
                 icon: const Icon(Icons.handyman_outlined, size: 18),
                 label: const Text('Become a worker')),
-          if (onRetry != null)
-            TextButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('Retry')),
         ]),
       ]),
     );
@@ -218,6 +160,8 @@ class NoLiveWorkersCard extends StatelessWidget {
 }
 
 /// Friendly empty state with a next action — never an error.
+/// [demoLabel]/[onDemo] accepted for source compatibility, never
+/// rendered.
 class FriendlyEmpty extends StatelessWidget {
   const FriendlyEmpty({
     super.key,
@@ -262,13 +206,6 @@ class FriendlyEmpty extends StatelessWidget {
                   onPressed: onAction,
                   icon: const Icon(Icons.arrow_forward, size: 18),
                   label: Text(actionLabel!)),
-            ],
-            if (demoLabel != null && onDemo != null) ...[
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                  onPressed: onDemo,
-                  icon: const Icon(Icons.play_circle_outline, size: 18),
-                  label: Text(demoLabel!)),
             ],
           ]),
         ),

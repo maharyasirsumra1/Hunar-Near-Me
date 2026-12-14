@@ -9,7 +9,6 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/app_config.dart';
 import '../../core/data/providers.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/connection_status.dart';
@@ -440,7 +439,6 @@ class FavouritesScreen extends ConsumerWidget {
           final real =
               ref.watch(workersProvider('All')).valueOrNull ?? const <Worker>[];
           final byId = <String, Worker>{
-            for (final w in demoWorkers) w.id: w,
             for (final w in real) w.id: w,
           };
           final favs = LocalProfile.instance.favourites
@@ -471,29 +469,12 @@ class FavouritesScreen extends ConsumerWidget {
               ),
             );
           }
-          // Real and demo favourites are never mixed in one list: live
-          // workers first, demo workers in their own labelled section.
-          final realFavs = favs.where((w) => !w.isDemo).toList();
-          final demoFavs = favs.where((w) => w.isDemo).toList();
           return ListView(padding: const EdgeInsets.all(16), children: [
-            if (realFavs.isNotEmpty) ...[
-              const Text('Live workers',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 10),
-              for (final w in realFavs)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: WorkerCard(w: w),
-                ),
-            ],
-            if (demoFavs.isNotEmpty) ...[
-              const DemoSectionHeader(compact: true),
-              for (final w in demoFavs)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: WorkerCard(w: w),
-                ),
-            ],
+            for (final w in favs)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: WorkerCard(w: w),
+              ),
           ]);
         },
       ),

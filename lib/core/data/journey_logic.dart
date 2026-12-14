@@ -30,8 +30,8 @@ bool workerApprovable(Map<String, dynamic> worker) =>
 /// paid / pending / unpaid / rejected / waived; [label] is the plain
 /// English chip text. Amount/method/reference/date come from the
 /// latest feePayments document when available, else from fee fields
-/// mirrored on the worker row (demo rows). A simulated/demo payment
-/// is always labelled simulated, never presented as real money.
+/// mirrored on the worker row. A simulated payment is always
+/// labelled simulated, never presented as real money.
 class FeeStatusInfo {
   const FeeStatusInfo({
     required this.kind,
@@ -63,9 +63,9 @@ class FeeStatusInfo {
 
 bool _looksSimulated(Map<String, dynamic>? m) {
   if (m == null) return false;
-  if (m['simulated'] == true || m['isDemo'] == true) return true;
+  if (m['simulated'] == true) return true;
   final method = '${m['method'] ?? ''}'.toLowerCase();
-  return method.contains('demo') || method.contains('simulat');
+  return method.contains('simulat');
 }
 
 /// Fee state for a worker row, enriched with the latest payment
@@ -208,13 +208,18 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
   return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 }
 
-/// Workers a new request is shown to: approved + available, matching
-/// trade (or the one targeted worker), inside their service radius
-/// when both points are known. A worker with no base point yet is
-/// still notified (their area label matched the trade search), so a
-/// missing map pin never silently hides a real worker. The customer
-/// is never notified about their own request. Capped at 50, which is
-/// also the rules limit for `notifiedWorkerIds`.
+/// Workers a new request is shown to — category-only routing
+/// (v5.1.12): a worker is notified ONLY when their registered trade
+/// matches the request category (case/space-insensitive), they are
+/// approved + available, and (when both points are known) the job is
+/// inside their service radius. A targeted worker is notified only
+/// when their trade also matches the category, so a request can
+/// never leak to another trade. The customer is never notified
+/// about their own request. Capped at 50, which is also the rules
+/// limit for `notifiedWorkerIds`.
+bool tradeMatchesCategory(Object? mainTrade, String category) =>
+    '${mainTrade ?? ''}'.trim().toLowerCase() == category.trim().toLowerCase();
+
 List<String> eligibleNotifiedWorkerIds({
   required Iterable<({String id, Map<String, dynamic> data})> workers,
   required String category,
@@ -225,13 +230,17 @@ List<String> eligibleNotifiedWorkerIds({
   int cap = 50,
 }) {
   final out = <String>[];
+  final seen = <String>{};
   for (final w in workers) {
     if (out.length >= cap) break;
-    if (w.id == customerId) continue;
+    if (w.id == customerId || !seen.add(w.id)) continue;
     if (!workerVisibleToCustomers(w.data)) continue;
-    if (targetWorkerId != null && targetWorkerId.isNotEmpty) {
-      if (w.id != targetWorkerId) continue;
-    } else if (w.data['mainTrade'] != category) {
+    // Category-only: every notified worker, targeted or not, must
+    // belong to the request's trade.
+    if (!tradeMatchesCategory(w.data['mainTrade'], category)) continue;
+    if (targetWorkerId != null &&
+        targetWorkerId.isNotEmpty &&
+        w.id != targetWorkerId) {
       continue;
     }
     final base = w.data['base'];
@@ -333,6 +342,7 @@ Map<String, dynamic> bookingDocShape({
 
 const notificationTypes = [
   'new_request',
+  'new_message',
   'new_offer',
   'offer_countered',
   'offer_accepted',
@@ -407,15 +417,74 @@ bool profileRepairableWithoutInput(Map<String, dynamic>? profile) {
       roles.every((r) => publicRoles.contains(r));
 }
 
+/// True when a profile document records a verified contact by any
+/// route: Firebase e-mail link, SMS OTP, or the e-mail-code (OTP)
+/// backend. The e-mail-code route never sets Firebase Auth's
+/// email_verified claim, so `emailOtpVerified` on the document is
+/// the record the rules check (see firestore.rules).
+bool profileContactVerified(Map<String, dynamic>? profile) =>
+    profile != null &&
+    (profile['emailVerified'] == true ||
+        profile['phoneVerified'] == true ||
+        profile['emailOtpVerified'] == true);
+
+/// Profile document shape written at registration. Must stay in
+/// lock-step with the users/{uid} create rule: whichever contact was
+/// verified is recorded so the rule can match it against the token —
+/// `mobile` == verified number, `email` == verified address (link
+/// OR e-mail code, with `emailOtpVerified` set for the code route),
+/// an unverified address only ever lands in `pendingEmail`.
+/// [termsAcceptedAt]/[createdAt] pass through (server timestamps).
+Map<String, dynamic> profileCreateFields({
+  required String name,
+  required String role,
+  String? email,
+  bool emailLinkVerified = false,
+  bool emailOtpVerified = false,
+  String? phone,
+  required Object termsAcceptedAt,
+  required Object createdAt,
+}) {
+  final cleanEmail = (email ?? '').trim().toLowerCase();
+  final emailVerified =
+      cleanEmail.isNotEmpty && (emailLinkVerified || emailOtpVerified);
+  final cleanPhone = (phone ?? '').trim();
+  return {
+    'name': name,
+    'mobile': cleanPhone,
+    if (emailVerified) 'email': cleanEmail,
+    if (cleanEmail.isNotEmpty && !emailVerified) 'pendingEmail': cleanEmail,
+    'emailVerified': emailLinkVerified && cleanEmail.isNotEmpty,
+    if (emailOtpVerified && cleanEmail.isNotEmpty) 'emailOtpVerified': true,
+    'phoneVerified': cleanPhone.isNotEmpty,
+    'authMethods': [
+      if (emailVerified) 'email',
+      if (cleanPhone.isNotEmpty) 'phone',
+    ],
+    'language': 'en',
+    'roles': [role],
+    'status': 'active',
+    'termsAcceptedAt': termsAcceptedAt,
+    'termsVersion': '1.2',
+    'createdAt': createdAt,
+  };
+}
+
 /// Fields that repair an incomplete profile in place. Only missing
 /// pieces are written; existing values (including a role the user
 /// added later) are never removed. [createdAt] is passed through
-/// (server timestamp in the app).
+/// (server timestamp in the app). When the account's verified
+/// e-mail is known ([email] with [emailOtpVerified] for the
+/// e-mail-code route), a missing `email`/`authMethods` record is
+/// filled in too, so an e-mail-code profile stub left by
+/// markEmailOtpVerified becomes a complete, rules-matching profile.
 Map<String, dynamic> profileRepairFields(
   Map<String, dynamic> existing, {
   required String name,
   required String role,
   required Object createdAt,
+  String? email,
+  bool emailOtpVerified = false,
 }) {
   final out = <String, dynamic>{};
   final existingName = existing['name'];
@@ -433,6 +502,27 @@ Map<String, dynamic> profileRepairFields(
   if (existing['status'] == null) out['status'] = 'active';
   if (existing['createdAt'] == null) out['createdAt'] = createdAt;
   if (existing['language'] == null) out['language'] = 'en';
+  final cleanEmail = (email ?? '').trim().toLowerCase();
+  if (cleanEmail.isNotEmpty && '${existing['email'] ?? ''}'.trim().isEmpty) {
+    out['email'] = cleanEmail;
+  }
+  if (emailOtpVerified && existing['emailOtpVerified'] != true) {
+    out['emailOtpVerified'] = true;
+  }
+  final methods = existing['authMethods'];
+  final methodSet =
+      methods is List ? methods.map((e) => '$e').toSet() : <String>{};
+  if (cleanEmail.isNotEmpty &&
+      (emailOtpVerified || existing['emailVerified'] == true)) {
+    methodSet.add('email');
+  }
+  if ('${existing['mobile'] ?? ''}'.trim().isNotEmpty) {
+    methodSet.add('phone');
+  }
+  if (methodSet.isNotEmpty &&
+      (methods is! List || methods.length != methodSet.length)) {
+    out['authMethods'] = methodSet.toList();
+  }
   return out;
 }
 

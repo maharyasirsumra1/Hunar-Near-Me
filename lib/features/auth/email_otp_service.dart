@@ -7,18 +7,16 @@ import 'package:http/http.dart' as http;
 
 import 'email_verification.dart';
 
-/// Email OTP (v5.1.9): a 6-digit code is mailed to the user's address by
-/// the OTP backend (which holds the mail provider key server-side; no
-/// API key ever ships in the app). This is the primary email
-/// verification path; the Firebase verification link stays as fallback.
+/// Email OTP (v5.1.9, code-only since v5.1.12): a 6-digit code is
+/// mailed to the user's address by the OTP backend (which holds the
+/// mail provider key server-side; no API key ever ships in the app).
+/// This code is the ONLY email verification method in the app.
 ///
-/// Configure the backend at build time, e.g.:
+/// The live backend is the default so every build (Android and web)
+/// can send codes; override at build time if it ever moves, e.g.:
 ///   flutter build apk --dart-define=OTP_BACKEND_URL=https://<host>
-///
-/// PLACEHOLDER: empty default means "not configured" — the UI then shows
-/// an honest not-set-up message and offers the verification link
-/// instead. It never pretends a code was sent.
-const String kOtpBackendUrl = String.fromEnvironment('OTP_BACKEND_URL');
+const String kOtpBackendUrl = String.fromEnvironment('OTP_BACKEND_URL',
+    defaultValue: 'https://hunar-otp-backend.vercel.app');
 
 /// One HTTP response from the OTP backend, abstracted for tests.
 class EmailOtpHttpResponse {
@@ -59,7 +57,8 @@ String mapEmailOtpError(String? code) {
   switch (code?.replaceAll('_', '-')) {
     case 'not-configured':
       return 'The email code service is not set up yet, so no code was '
-          'sent. Use the verification link instead.';
+          'sent. Please try again later, or verify with your mobile '
+          'number instead.';
     case 'invalid-email':
       return 'This email address is not valid. Check it and try again.';
     case 'invalid-code':
@@ -91,19 +90,18 @@ String mapEmailOtpError(String? code) {
       return 'Please wait a minute before requesting another code.';
     case 'email-send-failed':
     case 'send-failed':
-      return 'The code email could not be sent. Try again, or use the '
-          'verification link instead.';
+      return 'The code email could not be sent. Check the address and '
+          'try again.';
     case 'timeout':
       return 'The code server took too long to respond. Check your '
           'connection and try again.';
     case 'network':
     case 'unreachable':
       return 'Could not reach the code server. Check your internet '
-          'connection and try again, or use the verification link '
-          'instead.';
+          'connection and try again.';
     default:
-      return 'Something went wrong with the email code. Try again, or '
-          'use the verification link instead.';
+      return 'Something went wrong with the email code. Please try '
+          'again.';
   }
 }
 
@@ -263,20 +261,26 @@ class EmailOtpService {
 }
 
 /// Records a successful email-code verification on the profile document.
-/// This is separate from Firebase Auth's emailVerified flag, which only
-/// the verification link can set — the app never claims otherwise.
+/// This is separate from Firebase Auth's emailVerified flag, which a
+/// code checked by the OTP backend does not change — the app never
+/// claims otherwise. An existing profile is updated; when no profile
+/// document exists yet (email-first registration) nothing is written
+/// here, because profile creation records the code verification with
+/// the rest of the profile fields.
 abstract class EmailOtpProfileWriter {
   Future<void> markEmailOtpVerified(String uid);
 }
 
 class FirestoreEmailOtpProfileWriter implements EmailOtpProfileWriter {
   @override
-  Future<void> markEmailOtpVerified(String uid) =>
-      FirebaseFirestore.instance.collection('users').doc(uid).set({
-        'emailOtpVerified': true,
-        'emailOtpVerifiedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-  // Merge set: works whether or not the profile document exists yet.
+  Future<void> markEmailOtpVerified(String uid) async {
+    final ref = FirebaseFirestore.instance.collection('users').doc(uid);
+    if (!(await ref.get()).exists) return;
+    await ref.update({
+      'emailOtpVerified': true,
+      'emailOtpVerifiedAt': FieldValue.serverTimestamp(),
+    });
+  }
 }
 
 final emailOtpServiceProvider = Provider((ref) => EmailOtpService());

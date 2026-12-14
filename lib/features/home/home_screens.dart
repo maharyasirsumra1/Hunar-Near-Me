@@ -3,10 +3,10 @@ import '../../core/branding.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
+import '../../core/data/notifications.dart' show NotificationHost;
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/profile_photo.dart';
@@ -72,10 +72,6 @@ class WorkerCard extends StatelessWidget {
                               padding: EdgeInsets.only(left: 4),
                               child: Icon(Icons.verified,
                                   size: 16, color: AppColors.primary)),
-                        if (w.isDemo)
-                          const Padding(
-                              padding: EdgeInsets.only(left: 6),
-                              child: DemoBadge())
                       ]),
                       Text('${w.service} • ${w.areaLabel}',
                           maxLines: 1,
@@ -202,7 +198,7 @@ class HomeScreen extends ConsumerWidget {
     final workers = ref.watch(workersProvider(cat));
     final connection = ref.watch(connectionStatusProvider);
     // Live admin-edited categories when Firestore has them; the bundled
-    // service list is only the first-run/offline catalogue, not demo data.
+    // service list is only the first-run/offline catalogue.
     final liveCategories =
         ref.watch(categoriesProvider).valueOrNull ?? const <String>[];
     final homeCategories = liveCategories.isNotEmpty
@@ -559,7 +555,7 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-/// Real empty/offline state first, then the separated demo section below.
+/// Clean empty/offline state when no real workers are listed.
 Widget _noLiveWorkers(
   BuildContext context,
   WidgetRef ref,
@@ -568,64 +564,43 @@ Widget _noLiveWorkers(
   String? errorLabel,
   double? lat,
   double? lng,
-}) {
-  void retry() {
-    ref.invalidate(connectionStatusProvider);
-    ref.invalidate(workersProvider(cat));
-  }
-
-  final demo = (lat != null && lng != null
-          ? demoWorkersNear(lat, lng)
-              .where((w) =>
-                  cat == 'All' || w.service.toLowerCase() == cat.toLowerCase())
-              .toList()
-          : DemoStore.instance.workersFor(cat))
-      .take(8)
-      .toList();
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      NoLiveWorkersCard(
-        connected: connected,
-        category: cat,
-        errorLabel: errorLabel,
-        onPostRequest: () => context.push('/request/new'),
-        onBecomeWorker: () => context.push('/worker/profile'),
-        onRetry: retry,
-      ),
-      if (demo.isNotEmpty) ...[
-        const DemoSectionHeader(),
-        for (final w in demo)
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: WorkerCard(w: w)),
-      ],
-    ],
-  );
-}
+}) =>
+    NoLiveWorkersCard(
+      connected: connected,
+      category: cat,
+      errorLabel: errorLabel,
+      onPostRequest: () => context.push('/request/new'),
+      onBecomeWorker: () => context.push('/worker/profile'),
+    );
 
 class CustomerNav extends StatelessWidget {
   const CustomerNav({super.key, required this.index});
   final int index;
   @override
-  Widget build(BuildContext context) => NavigationBar(
-        selectedIndex: index,
-        backgroundColor: Colors.white,
-        indicatorColor: AppColors.tint,
-        onDestinationSelected: (i) => context
-            .go(['/home', '/search', '/requests', '/chats', '/profile'][i]),
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home, color: AppColors.primary),
-              label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
-          NavigationDestination(
-              icon: Icon(Icons.inbox_outlined), label: 'Requests'),
-          NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
-          NavigationDestination(
-              icon: Icon(Icons.person_outline), label: 'Profile'),
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const NotificationHost(),
+          NavigationBar(
+            selectedIndex: index,
+            backgroundColor: Colors.white,
+            indicatorColor: AppColors.tint,
+            onDestinationSelected: (i) => context
+                .go(['/home', '/search', '/requests', '/chats', '/profile'][i]),
+            destinations: const [
+              NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home, color: AppColors.primary),
+                  label: 'Home'),
+              NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
+              NavigationDestination(
+                  icon: Icon(Icons.inbox_outlined), label: 'Requests'),
+              NavigationDestination(
+                  icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
+              NavigationDestination(
+                  icon: Icon(Icons.person_outline), label: 'Profile'),
+            ],
+          ),
         ],
       );
 }

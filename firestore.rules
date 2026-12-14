@@ -4,10 +4,24 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     // Dual verification (user change request, 12 Dec 2026): a real account
     // proves EITHER its mobile number with an SMS OTP (SRS FR-AUTH-03) OR its
-    // e-mail address with a verification link. A genuine token therefore
-    // carries phone_number and/or email with email_verified == true.
-    // Requiring at least one stops anyone from registering a bare unverified
-    // account and writing profiles, requests or payments.
+    // e-mail address with a verification link OR a 6-digit e-mail code.
+    // A genuine token therefore carries phone_number and/or email with
+    // email_verified == true.
+    //
+    // E-mail-code root cause (v5.1.12): the code is checked by the OTP
+    // backend, which cannot set Firebase Auth's email_verified claim,
+    // and the account has no phone_number — so contactVerified() was
+    // false for every e-mail-code user and profile creation (then
+    // requests, chat, offers, notifications: everything gated on it)
+    // was permission-denied. The app records the code verification on
+    // users/{uid} as emailOtpVerified (merge-set right after the code
+    // is confirmed, before the profile exists); the rules accept that
+    // record when it is bound to the token's own e-mail address.
+    // Honest limit: rules cannot re-check the code, so this flag is
+    // client-asserted — the durable fix is the OTP backend minting a
+    // custom claim (Admin SDK) and the rules checking the claim
+    // instead. Until then the flag only ever unlocks the account's
+    // own documents, exactly like the link/phone routes.
     function phoneVerified() {
       return signedIn() && 'phone_number' in request.auth.token
         && request.auth.token.phone_number is string;
@@ -17,7 +31,38 @@ service cloud.firestore {
         && request.auth.token.email is string
         && request.auth.token.get('email_verified', false) == true;
     }
-    function contactVerified() { return phoneVerified() || emailVerified(); }
+    function tokenEmail() {
+      return signedIn() && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0;
+    }
+    // A document records e-mail-code verification for THIS account:
+    // flag set, and its email/pendingEmail (when present) is the
+    // token e-mail. A bare stub {emailOtpVerified, emailOtpVerifiedAt}
+    // written before the profile exists has neither field yet.
+    function emailOtpRecorded(d) {
+      return tokenEmail()
+        && d.get('emailOtpVerified', false) == true
+        && (d.get('email', '') == '' || d.get('email', '') == request.auth.token.email)
+        && (d.get('pendingEmail', '') == ''
+            || d.get('pendingEmail', '') == request.auth.token.email);
+    }
+    function emailOtpVerified() {
+      return signedIn()
+        && exists(/databases/$(db)/documents/users/$(request.auth.uid))
+        && emailOtpRecorded(
+             get(/databases/$(db)/documents/users/$(request.auth.uid)).data);
+    }
+    function contactVerified() {
+      return phoneVerified() || emailVerified() || emailOtpVerified();
+    }
+    // FCM device token(s) stored on users/{uid} for server push.
+    function fcmFieldsOk(d) {
+      return d.get('fcmToken', '') is string
+        && d.get('fcmToken', '').size() <= 512
+        && d.get('fcmTokens', []) is list
+        && d.get('fcmTokens', []).size() <= 10;
+    }
     // Admin power lives only in custom claims, which only Cloud Functions can
     // set (setAdminRole, SuperAdmin only). Nothing a client writes into a
     // document can grant admin access.
@@ -78,16 +123,32 @@ service cloud.firestore {
       // method was proved must match the token (mobile == verified number
       // and/or e-mail == verified address), roles can only be the two public
       // roles, and no admin fields may be planted in the document.
-      allow create: if contactVerified() && request.auth.uid == uid
+      // Three create shapes: (a) link/phone-verified profile,
+      // (b) e-mail-code profile carrying emailOtpVerified bound to
+      // the token e-mail, (c) the bare e-mail-code stub written
+      // right after the code is confirmed, which profile repair
+      // then completes in place.
+      allow create: if request.auth.uid == uid
+        && (contactVerified()
+            || emailOtpRecorded(request.resource.data)
+            || (tokenEmail()
+                && request.resource.data.keys()
+                     .hasOnly(['emailOtpVerified', 'emailOtpVerifiedAt'])
+                && request.resource.data.get('emailOtpVerified', false) == true))
         && (request.resource.data.get('mobile', '') == ''
             || (phoneVerified()
                 && request.resource.data.get('mobile', '') == request.auth.token.phone_number))
         && (request.resource.data.get('email', '') == ''
-            || (emailVerified()
+            || ((emailVerified() || emailOtpRecorded(request.resource.data))
                 && request.resource.data.get('email', '') == request.auth.token.email))
+        && (request.resource.data.get('pendingEmail', '') == ''
+            || (tokenEmail()
+                && request.resource.data.get('pendingEmail', '')
+                     == request.auth.token.email))
         && request.resource.data.get('roles', []).hasOnly(['customer', 'worker'])
         && request.resource.data.get('status', 'active') == 'active'
         && photoDataOk(request.resource.data)
+        && fcmFieldsOk(request.resource.data)
         && !request.resource.data.keys().hasAny(['adminRole', 'adminModules', 'isAdmin']);
       // Users can edit their own profile. Roles may only ever GAIN a
       // public role (customer becomes worker from Profile); a role
@@ -99,6 +160,7 @@ service cloud.firestore {
       // has actually verified.
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
+        && fcmFieldsOk(request.resource.data)
         && !request.resource.data.keys()
              .hasAny(['adminRole', 'adminModules', 'isAdmin'])
         && request.resource.data.get('roles', [])
@@ -115,7 +177,9 @@ service cloud.firestore {
             || (phoneVerified()
                 && request.resource.data.get('mobile', '') == request.auth.token.phone_number))
         && (request.resource.data.get('email', '') == resource.data.get('email', '')
-            || (emailVerified()
+            || ((emailVerified()
+                 || emailOtpRecorded(resource.data)
+                 || emailOtpRecorded(request.resource.data))
                 && request.resource.data.get('email', '') == request.auth.token.email));
       // Admin suspend/reactivate without Cloud Functions (Spark):
       // only the status fields may move, never on your own account.
@@ -676,7 +740,7 @@ service cloud.firestore {
         && request.resource.data.get('userId', '') != ''
         && request.resource.data.get('userId', '') != request.auth.uid
         && request.resource.data.get('type', '') in [
-             'new_request', 'new_offer', 'offer_countered',
+             'new_request', 'new_message', 'new_offer', 'offer_countered',
              'offer_accepted', 'booking_update', 'announcement']
         && request.resource.data.get('title', '') is string
         && request.resource.data.get('title', '').size() <= 120

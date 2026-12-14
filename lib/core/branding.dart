@@ -154,7 +154,7 @@ class BrandingConfig {
   /// Short English label for the name source in admin/status UI.
   String get appNameSourceLabel => switch (appNameSource) {
         BrandingNameSource.remote => 'Live name (all users)',
-        BrandingNameSource.localDemo => 'Demo / this device only',
+        BrandingNameSource.localDemo => 'This device only',
         BrandingNameSource.defaultName => 'Default app name',
       };
 
@@ -171,7 +171,7 @@ class BrandingConfig {
   /// Short English label for admin/status UI.
   String get sourceLabel => switch (source) {
         BrandingLogoSource.remote => 'Live logo (all users)',
-        BrandingLogoSource.localDemo => 'Demo / this device only',
+        BrandingLogoSource.localDemo => 'This device only',
         BrandingLogoSource.defaultAsset => 'Default app logo',
       };
 

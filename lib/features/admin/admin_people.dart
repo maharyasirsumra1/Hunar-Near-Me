@@ -2,17 +2,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/demo/demo_store.dart';
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import 'admin_core.dart';
-import 'admin_demo.dart';
 
 /// Users/Customers and all-workers admin modules (v5.1.2).
-/// Three-state pattern: real Firestore data, friendly empty, or
-/// clearly-labelled demo data with working local actions when the
-/// backend is not set up yet / a stream fails.
+/// Real Firestore data, a friendly empty state, or a clean
+/// sign-in / load-again state when a stream fails.
 
 Future<bool> _setUserStatus(
     BuildContext context, String uid, String status, String name) async {
@@ -28,27 +25,6 @@ Future<bool> _setUserStatus(
       doneMessage: suspending ? 'Account suspended.' : 'Account restored.');
 }
 
-/// Rebuild when a persisted demo decision lands so decided items
-/// disappear at once and stay gone on reopen (v5.1.7).
-mixin _DemoDecisionListener<T extends StatefulWidget> on State<T> {
-  void _onDemoChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    DemoStore.instance.ensureLoaded();
-    DemoStore.instance.addListener(_onDemoChanged);
-  }
-
-  @override
-  void dispose() {
-    DemoStore.instance.removeListener(_onDemoChanged);
-    super.dispose();
-  }
-}
-
 /// SCR-127 Customers / users list.
 class AdminUsersScreen extends StatefulWidget {
   const AdminUsersScreen({super.key});
@@ -56,11 +32,9 @@ class AdminUsersScreen extends StatefulWidget {
   State<AdminUsersScreen> createState() => _AdminUsersState();
 }
 
-class _AdminUsersState extends State<AdminUsersScreen>
-    with _DemoDecisionListener {
+class _AdminUsersState extends State<AdminUsersScreen> {
   String _q = '';
-  int _retry = 0;
-  List<AdminDemoRow> get _demo => demoUsers();
+  int _refresh = 0;
   final Map<String, String> _statusOverride = {};
 
   bool _matches(Map<String, dynamic> m) {
@@ -70,7 +44,7 @@ class _AdminUsersState extends State<AdminUsersScreen>
     return hay.contains(_q.toLowerCase());
   }
 
-  Widget _userCard(Map<String, dynamic> m, {required bool isDemo}) {
+  Widget _userCard(Map<String, dynamic> m) {
     final name = adminStr(m, 'name', 'User');
     final status =
         _statusOverride['${m['id']}'] ?? adminStr(m, 'status', 'active');
@@ -99,11 +73,8 @@ class _AdminUsersState extends State<AdminUsersScreen>
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  if (isDemo)
-                    adminDemoTitle(name)
-                  else
-                    Text(name,
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(name,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
                   if (roles.isNotEmpty)
                     Text(roles,
                         style: const TextStyle(
@@ -129,18 +100,11 @@ class _AdminUsersState extends State<AdminUsersScreen>
                     icon: const Icon(Icons.lock_open_outlined, size: 18),
                     label: const Text('Restore'),
                     onPressed: () async {
-                      if (isDemo) {
-                        DemoStore.instance.decideQueueItem(
-                            adminQueueUsers, '${m['id']}', 'active');
-                        adminSnack(context, 'Demo: account restored.');
-                      } else {
-                        setState(
-                            () => _statusOverride['${m['id']}'] = 'active');
-                        final ok = await _setUserStatus(
-                            context, '${m['id']}', 'active', name);
-                        if (!ok && mounted) {
-                          setState(() => _statusOverride.remove('${m['id']}'));
-                        }
+                      setState(() => _statusOverride['${m['id']}'] = 'active');
+                      final ok = await _setUserStatus(
+                          context, '${m['id']}', 'active', name);
+                      if (!ok && mounted) {
+                        setState(() => _statusOverride.remove('${m['id']}'));
                       }
                     })
                 : OutlinedButton.icon(
@@ -149,23 +113,12 @@ class _AdminUsersState extends State<AdminUsersScreen>
                     style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.danger),
                     onPressed: () async {
-                      if (isDemo) {
-                        final reason = await promptReason(context,
-                            title: 'Suspend $name?',
-                            hint: 'Reason for suspending');
-                        if (reason != null && mounted) {
-                          DemoStore.instance.decideQueueItem(
-                              adminQueueUsers, '${m['id']}', 'suspended');
-                          adminSnack(context, 'Demo: account suspended.');
-                        }
-                      } else {
-                        setState(
-                            () => _statusOverride['${m['id']}'] = 'suspended');
-                        final ok = await _setUserStatus(
-                            context, '${m['id']}', 'suspended', name);
-                        if (!ok && mounted) {
-                          setState(() => _statusOverride.remove('${m['id']}'));
-                        }
+                      setState(
+                          () => _statusOverride['${m['id']}'] = 'suspended');
+                      final ok = await _setUserStatus(
+                          context, '${m['id']}', 'suspended', name);
+                      if (!ok && mounted) {
+                        setState(() => _statusOverride.remove('${m['id']}'));
                       }
                     }),
           ),
@@ -174,37 +127,15 @@ class _AdminUsersState extends State<AdminUsersScreen>
     );
   }
 
-  Widget _demoBody() {
-    final rows = _demo.where(_matches).toList();
-    return ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-      DemoBanner(onRetry: () => setState(() => _retry++)),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: AdminSearchField(
-            hint: 'Search by name, email or mobile',
-            onChanged: (v) => setState(() => _q = v)),
-      ),
-      if (rows.isEmpty)
-        const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('No user matches this search.',
-                textAlign: TextAlign.center)),
-      for (final m in rows)
-        Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: _userCard(m, isDemo: true)),
-    ]);
-  }
-
   @override
   Widget build(BuildContext context) => AdminGate(
         module: 'users',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Users & customers', showBack: true),
           body: !adminBackendReady
-              ? _demoBody()
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('users')
                       .limit(200)
@@ -212,7 +143,8 @@ class _AdminUsersState extends State<AdminUsersScreen>
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin users', snap.error!);
-                      return _demoBody();
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
@@ -249,7 +181,7 @@ class _AdminUsersState extends State<AdminUsersScreen>
                             Padding(
                                 padding:
                                     const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                                child: _userCard(m, isDemo: false)),
+                                child: _userCard(m)),
                         ]);
                   },
                 ),
@@ -265,12 +197,10 @@ class AdminWorkersScreen extends StatefulWidget {
   State<AdminWorkersScreen> createState() => _AdminWorkersState();
 }
 
-class _AdminWorkersState extends State<AdminWorkersScreen>
-    with _DemoDecisionListener {
+class _AdminWorkersState extends State<AdminWorkersScreen> {
   String _q = '';
   String _filter = 'all';
-  int _retry = 0;
-  List<AdminDemoRow> get _demo => demoAllWorkers();
+  int _refresh = 0;
   final Map<String, String> _statusOverride = {};
 
   static const _filters = [
@@ -288,7 +218,7 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
         .contains(_q.toLowerCase());
   }
 
-  Widget _workerCard(Map<String, dynamic> m, {required bool isDemo}) {
+  Widget _workerCard(Map<String, dynamic> m) {
     final name = adminStr(m, 'displayName', 'Worker');
     final status =
         _statusOverride['${m['id']}'] ?? adminStr(m, 'status', 'draft');
@@ -308,11 +238,8 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  if (isDemo)
-                    adminDemoTitle(name)
-                  else
-                    Text(name,
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(name,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
                   Text(
                       '${adminStr(m, 'mainTrade')} • ${adminStr(m, 'areaLabel')}',
                       style: const TextStyle(
@@ -325,18 +252,10 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
                 ])),
             AdminStatusChip(status),
           ]),
-          if (isDemo && adminStr(m, 'email').isNotEmpty)
-            AdminVerifiedLine(
-                icon: Icons.email_outlined,
-                value: adminStr(m, 'email'),
-                verified: m['emailVerified'] == true),
-          if (!isDemo) AdminContactLine(uid: '${m['id']}'),
+          AdminContactLine(uid: '${m['id']}'),
           // Fee state visible for every worker, not only in the
           // approval queue (v5.1.10).
-          if (isDemo)
-            AdminFeeStatusLine(worker: m)
-          else
-            AdminWorkerFeeLine(worker: m),
+          AdminWorkerFeeLine(worker: m),
           const SizedBox(height: 10),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             if (status == 'under_review')
@@ -348,18 +267,11 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
                   icon: const Icon(Icons.lock_open_outlined, size: 18),
                   label: const Text('Restore'),
                   onPressed: () async {
-                    if (isDemo) {
-                      DemoStore.instance.decideQueueItem(
-                          adminQueueWorkers, '${m['id']}', 'approved');
-                      adminSnack(context, 'Demo: worker restored.');
-                    } else {
-                      setState(
-                          () => _statusOverride['${m['id']}'] = 'approved');
-                      final ok = await _setUserStatus(
-                          context, '${m['id']}', 'active', name);
-                      if (!ok && mounted) {
-                        setState(() => _statusOverride.remove('${m['id']}'));
-                      }
+                    setState(() => _statusOverride['${m['id']}'] = 'approved');
+                    final ok = await _setUserStatus(
+                        context, '${m['id']}', 'active', name);
+                    if (!ok && mounted) {
+                      setState(() => _statusOverride.remove('${m['id']}'));
                     }
                   })
             else if (status == 'approved')
@@ -369,23 +281,11 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
                   style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger),
                   onPressed: () async {
-                    if (isDemo) {
-                      final reason = await promptReason(context,
-                          title: 'Suspend $name?',
-                          hint: 'Reason for suspending');
-                      if (reason != null && mounted) {
-                        DemoStore.instance.decideQueueItem(
-                            adminQueueWorkers, '${m['id']}', 'suspended');
-                        adminSnack(context, 'Demo: worker suspended.');
-                      }
-                    } else {
-                      setState(
-                          () => _statusOverride['${m['id']}'] = 'suspended');
-                      final ok = await _setUserStatus(
-                          context, '${m['id']}', 'suspended', name);
-                      if (!ok && mounted) {
-                        setState(() => _statusOverride.remove('${m['id']}'));
-                      }
+                    setState(() => _statusOverride['${m['id']}'] = 'suspended');
+                    final ok = await _setUserStatus(
+                        context, '${m['id']}', 'suspended', name);
+                    if (!ok && mounted) {
+                      setState(() => _statusOverride.remove('${m['id']}'));
                     }
                   }),
           ]),
@@ -418,32 +318,15 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
         ]),
       );
 
-  Widget _demoBody() {
-    final rows = _demo.where(_matches).toList();
-    return ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-      DemoBanner(onRetry: () => setState(() => _retry++)),
-      _header(),
-      if (rows.isEmpty)
-        const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('No worker matches this filter.',
-                textAlign: TextAlign.center)),
-      for (final m in rows)
-        Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: _workerCard(m, isDemo: true)),
-    ]);
-  }
-
   @override
   Widget build(BuildContext context) => AdminGate(
         module: 'workers',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'All workers', showBack: true),
           body: !adminBackendReady
-              ? _demoBody()
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('workers')
                       .limit(200)
@@ -451,7 +334,8 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin workers', snap.error!);
-                      return _demoBody();
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
@@ -481,7 +365,7 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
                             Padding(
                                 padding:
                                     const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                                child: _workerCard(m, isDemo: false)),
+                                child: _workerCard(m)),
                         ]);
                   },
                 ),

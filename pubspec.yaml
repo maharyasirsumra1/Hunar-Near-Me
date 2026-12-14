@@ -1,7 +1,7 @@
 name: hunar_near_me
 description: Hunar Near Me - find, compare, negotiate, book and track local skilled workers in Pakistan.
 publish_to: "none"
-version: 5.1.11+17
+version: 5.1.12+18
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -17,6 +17,7 @@ dependencies:
   intl: ^0.20.2
   firebase_core: ^3.6.0
   firebase_auth: ^5.3.1
+  google_sign_in: ^6.2.1
   cloud_firestore: ^5.4.4
   firebase_storage: ^12.3.4
   firebase_messaging: ^15.1.3

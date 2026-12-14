@@ -11,10 +11,11 @@ final authRepoProvider = Provider((ref) => AuthRepository());
 
 enum SignupResult { created, alreadyRegistered }
 
-/// Outcome of mobile sign-up. When the user also gave an e-mail, the
-/// verification mail is sent after the profile is created; a failure
-/// there never fails registration — [emailErrorCode] carries the reason
-/// so the verify screen can offer a different address.
+/// Outcome of mobile sign-up. When the user also gave an e-mail,
+/// [emailSent] tells the verify screen to mail a 6-digit OTP code to
+/// it right away; [emailErrorCode] carries any problem recording the
+/// address so the verify screen can offer a different one. Neither
+/// ever fails registration.
 class SignupOutcome {
   const SignupOutcome(this.result,
       {this.emailSent = false,
@@ -66,18 +67,18 @@ class FirestoreProfileStore implements ProfileStore {
 }
 
 /// Dual verification (user change request, 12 Dec 2026): register, log
-/// in and verify by e-mail link OR mobile-number SMS OTP, both linkable
-/// on one account.
+/// in and verify by e-mail OTP code OR mobile-number SMS OTP, both
+/// linkable on one account. Google Sign-In is a third option.
 ///
-/// Mobile path: OTP verifies the number (any valid Pakistani mobile,
-/// real SMS via Firebase), then the password is linked through a
-/// synthetic e-mail so "mobile + password" login works. Adding a real
-/// e-mail later swaps the synthetic address for the real one after the
-/// verification link is tapped (see email_verification.dart); from then
-/// on the same password logs in with the e-mail, and the mobile stays a
-/// verified contact for OTP flows. E-mail path: account created with
-/// e-mail + password, verification mail sent, and the Firestore profile
-/// is created only once the e-mail is verified; a mobile number can be
+/// Mobile path: SMS OTP verifies the number (any valid Pakistani
+/// mobile, real SMS via Firebase), then the password is linked through
+/// a synthetic e-mail so "mobile + password" login works. Adding a
+/// real e-mail later is proved with the 6-digit code from the OTP
+/// backend and recorded on the profile (`pendingEmail` +
+/// `emailOtpVerified`); the account e-mail is not swapped, so mobile
+/// login keeps working. E-mail path: account created with e-mail +
+/// password, a 6-digit code is mailed, and the Firestore profile is
+/// created only once that code is verified; a mobile number can be
 /// linked later from Profile.
 class AuthRepository {
   AuthRepository({
@@ -184,8 +185,8 @@ class AuthRepository {
 
   // ------------------------------------------------------- registration
 
-  /// E-mail-first registration: create the account and mail the
-  /// verification link. Profile creation waits for verification.
+  /// E-mail-first registration: create the account. The verify screen
+  /// mails the 6-digit OTP code; profile creation waits for the code.
   Future<void> registerWithEmail(SignupData d) =>
       _emailService.registerWithEmail(d.email ?? '', d.password);
 
@@ -226,9 +227,10 @@ class AuthRepository {
     }
     final profileOutcome =
         await createOrQueueProfile(name: d.name, role: d.role, trade: d.trade);
-    // Optional e-mail on the mobile path: mail the verification link
-    // now that the account and profile exist. Any failure is reported,
-    // never fatal — the account works fully with the mobile number.
+    // Optional e-mail on the mobile path: record it as pending now
+    // that the account and profile exist; the verify screen mails the
+    // OTP code. Any failure is reported, never fatal — the account
+    // works fully with the mobile number.
     var emailSent = false;
     String? emailErrorCode;
     final email = (d.email ?? '').trim();
@@ -282,10 +284,14 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    bool emailOtpVerified = false,
   }) async {
     try {
-      final outcome =
-          await _createProfileOnce(name: name, role: role, trade: trade);
+      final outcome = await _createProfileOnce(
+          name: name,
+          role: role,
+          trade: trade,
+          emailOtpVerified: emailOtpVerified);
       lastProfileErrorCode = null;
       if (outcome != ProfileCreateOutcome.queued) {
         await _pending.clear();
@@ -325,18 +331,35 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    bool emailOtpVerified = false,
   }) async {
     final uid = _emailService.uid!;
     // Fresh token first: rules read email_verified / phone_number
-    // claims, which are stale right after a verification link tap.
+    // claims, which can be stale right after a provider change.
     await _emailService.refreshIdToken();
     try {
-      return await _writeProfile(uid, name: name, role: role, trade: trade);
+      return await _writeProfile(uid,
+          name: name,
+          role: role,
+          trade: trade,
+          emailOtpVerified: emailOtpVerified);
     } catch (e) {
       if (errorCodeOf(e) != 'permission-denied') rethrow;
       await _emailService.refreshIdToken();
-      return _writeProfile(uid, name: name, role: role, trade: trade);
+      return _writeProfile(uid,
+          name: name,
+          role: role,
+          trade: trade,
+          emailOtpVerified: emailOtpVerified);
     }
+  }
+
+  /// Queues a name for Complete Profile prefill (Google login with no
+  /// profile yet: the user still chooses customer/worker there).
+  Future<void> queuePendingProfile({required String name}) async {
+    final uid = _emailService.uid;
+    if (uid == null) return;
+    await _pending.save(PendingProfile(uid: uid, name: name, role: 'customer'));
   }
 
   Future<ProfileCreateOutcome> _writeProfile(
@@ -344,6 +367,7 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    bool emailOtpVerified = false,
   }) async {
     final existing = await _profiles.fetchUser(uid);
     if (existing != null) {
@@ -361,16 +385,28 @@ class AuthRepository {
     final email = _emailService.realAccountEmail;
     final emailVerified = email != null && _emailService.accountEmailVerified;
     final phone = _emailService.accountPhone;
+    // Google accounts arrive with a token-verified e-mail, a display
+    // name and a photo; record the method and photo on first sign-in.
+    final authUser = FirebaseAuth.instance.currentUser;
+    final isGoogle = authUser?.providerData
+            .any((p) => p.providerId == GoogleAuthProvider.PROVIDER_ID) ??
+        false;
+    final photoUrl = authUser?.photoURL;
     await _profiles.createUser(uid, {
       'name': name,
       'mobile': phone ?? '',
       if (email != null && emailVerified) 'email': email,
       if (email != null && !emailVerified) 'pendingEmail': email,
       'emailVerified': emailVerified,
+      if (emailOtpVerified) 'emailOtpVerified': true,
+      if (emailOtpVerified) 'emailOtpVerifiedAt': FieldValue.serverTimestamp(),
       'phoneVerified': phone != null,
+      if (isGoogle && photoUrl != null && photoUrl.startsWith('http'))
+        'photoUrl': photoUrl,
       'authMethods': [
-        if (emailVerified) 'email',
+        if (emailVerified || emailOtpVerified) 'email',
         if (phone != null) 'phone',
+        if (isGoogle) 'google',
       ],
       'language': 'en',
       'roles': [role],
@@ -458,8 +494,8 @@ class AuthRepository {
 
   // ------------------------------------------------------ login / reset
 
-  /// Login option 1: e-mail + password (e-mail-first accounts, and
-  /// mobile accounts whose verified e-mail replaced the synthetic one).
+  /// Login option 1: e-mail + password (e-mail-first and Google
+  /// accounts with a password set).
   Future<void> loginWithEmail(String email, String password) =>
       _emailService.signInWithEmail(email, password);
 

@@ -79,7 +79,7 @@ class _SuggestionDropdownState extends State<SuggestionDropdown> {
 
   void _schedule() {
     final q = widget.query.trim();
-    if (q.length < 3) {
+    if (q.length < 2) {
       _debouncer.cancel();
       setState(() {
         _results = const [];
@@ -89,7 +89,14 @@ class _SuggestionDropdownState extends State<SuggestionDropdown> {
       });
       return;
     }
-    setState(() => _loading = true);
+    // Instant built-in Pakistan places while the online search runs.
+    setState(() {
+      _results = searchLocalPlaces(q, widget.centre);
+      _loading = q.length >= 3;
+      _failed = false;
+      _searched = false;
+    });
+    if (q.length < 3) return;
     _debouncer.run((generation) async {
       try {
         final results = await _service.search(q, widget.centre);
@@ -104,9 +111,9 @@ class _SuggestionDropdownState extends State<SuggestionDropdown> {
         logLoadError('place suggestions', e);
         if (!mounted || !_debouncer.isCurrent(generation)) return;
         setState(() {
-          _results = const [];
+          // Keep instant local rows; error row shows only if none.
+          _failed = _results.isEmpty;
           _loading = false;
-          _failed = true;
           _searched = true;
         });
       }
@@ -180,7 +187,7 @@ class _SuggestionDropdownState extends State<SuggestionDropdown> {
     final maxHeight = MediaQuery.of(context).size.height * 0.48;
     final rows = <Widget>[];
 
-    if (q.length < 3) {
+    if (q.length < 2) {
       rows.add(_row(
         icon: Icons.my_location,
         iconColor: const Color(0xFF1A73E8),
@@ -220,6 +227,24 @@ class _SuggestionDropdownState extends State<SuggestionDropdown> {
         ));
         rows.add(const Divider(height: 1, indent: 64));
       }
+      if (_results.isNotEmpty) {
+        for (var i = 0; i < _results.length; i++) {
+          final r = _results[i];
+          if (i > 0) rows.add(const Divider(height: 1, indent: 64));
+          rows.add(_row(
+            icon: Icons.place,
+            iconColor: const Color(0xFF5F6368),
+            title: r.name,
+            subtitle: r.address,
+            trailing: _distance(r.distanceKm),
+            onTap: () {
+              RecentPlaces.add(r);
+              widget.onPlace(r);
+            },
+          ));
+        }
+        if (_loading) rows.add(const Divider(height: 1, indent: 64));
+      }
       if (_loading) {
         rows.add(const Padding(
           padding: EdgeInsets.all(18),
@@ -245,30 +270,14 @@ class _SuggestionDropdownState extends State<SuggestionDropdown> {
             Expanded(
               child: Text(
                 _failed
-                    ? 'Could not load places. Drop the pin on the map.'
-                    : 'No place found. Drop the pin on the map.',
+                    ? 'Could not load places. Check internet, or drop the pin on the exact spot on the map.'
+                    : 'No place found for this search. Try the city name too, or drop the pin on the exact spot on the map.',
                 style: const TextStyle(
                     color: AppColors.textSecondary, height: 1.35),
               ),
             ),
           ]),
         ));
-      } else {
-        for (var i = 0; i < _results.length; i++) {
-          final r = _results[i];
-          if (i > 0) rows.add(const Divider(height: 1, indent: 64));
-          rows.add(_row(
-            icon: Icons.place,
-            iconColor: const Color(0xFF5F6368),
-            title: r.name,
-            subtitle: r.address,
-            trailing: _distance(r.distanceKm),
-            onTap: () {
-              RecentPlaces.add(r);
-              widget.onPlace(r);
-            },
-          ));
-        }
       }
     }
 

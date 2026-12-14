@@ -5,23 +5,19 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/journey_logic.dart'
     show approvalNeedsFeeOverride, feeStatusInfo, paymentStatusInfo;
-import '../../core/demo/demo_store.dart';
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
-import 'admin_demo.dart';
 
 export 'admin_core.dart'
     show AdminGate, AdminNav, AdminSession, SecureScreen, stepUp;
 
 /// Proper admin dashboard (v5.1.2, private Admin build only).
 /// Bottom nav: Dashboard, Approvals, Payments, Support, More.
-/// Every module follows the v5.1.1 three-state pattern: real
-/// Firestore data, friendly empty state, or clearly-labelled demo
-/// data with working local actions — never a dead end, never demo
-/// mixed into real data.
+/// Every module shows real Firestore data, a friendly empty state,
+/// or a clean sign-in / load-again state — never placeholder rows.
 
 // ------------------------------------------------------------ dashboard
 
@@ -29,8 +25,8 @@ Future<AdminDashboardData> _loadDashboard() async {
   final db = FirebaseFirestore.instance;
   // Each count is read independently: one refused query (a module
   // this admin was not granted, rules not deployed yet) must not
-  // throw the whole dashboard into demo data. Demo is shown only
-  // when Firestore is unreachable for every count.
+  // blank the whole dashboard. Only a total failure (every count
+  // refused) is treated as unreachable.
   var failures = 0;
   Future<int> count(Query<Map<String, dynamic>> q) async {
     try {
@@ -82,8 +78,8 @@ Future<AdminDashboardData> _loadDashboard() async {
   ]);
   const totalQueries = 11;
   if (failures >= totalQueries) {
-    // Firestore unreachable / rules refusing everything: labelled
-    // demo with retry, never silent zeros.
+    // Firestore unreachable / rules refusing everything: show the
+    // clean load-again state, never silent zeros.
     throw StateError('dashboard unreachable');
   }
 
@@ -137,8 +133,7 @@ Future<AdminDashboardData> _loadDashboard() async {
               ))
           .toList();
 
-  // An empty real backend shows real zeros and empty states, not
-  // demo numbers: demo is only for offline/unreachable (v5.1.8).
+  // An empty backend shows real zeros and empty states.
   return AdminDashboardData(
     totalUsers: results[0] as int,
     customers: results[1] as int,
@@ -162,16 +157,64 @@ Future<AdminDashboardData> _loadDashboard() async {
 
 /// Pure dashboard body (unit-testable at 360×740 without Firebase).
 class AdminDashboardBody extends StatelessWidget {
-  const AdminDashboardBody({super.key, required this.data, this.onRetry});
+  const AdminDashboardBody({super.key, required this.data, this.onRefresh});
   final AdminDashboardData data;
-  final VoidCallback? onRetry;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final maxCat =
         data.requestsByCategory.fold<num>(1, (m, r) => r.$2 > m ? r.$2 : m);
-    return ListView(padding: const EdgeInsets.only(bottom: 20), children: [
-      if (data.isDemo) DemoBanner(onRetry: onRetry),
+    final needsAttention = data.pendingApprovals + data.pendingPayments;
+    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+        child: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF0E7C46), Color(0xFF0A5C35)],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: const [
+              BoxShadow(
+                  blurRadius: 16,
+                  offset: Offset(0, 6),
+                  color: Color(0x330A5C35))
+            ],
+          ),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Today at a glance',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.2)),
+            const SizedBox(height: 4),
+            Text(
+                needsAttention == 0
+                    ? 'Nothing waiting for review. New requests and '
+                        'applications will appear here live.'
+                    : '$needsAttention ${needsAttention == 1 ? 'item needs' : 'items need'} '
+                        'your review: ${data.pendingApprovals} worker '
+                        '${data.pendingApprovals == 1 ? 'approval' : 'approvals'} and '
+                        '${data.pendingPayments} fee '
+                        '${data.pendingPayments == 1 ? 'payment' : 'payments'}.',
+                style: const TextStyle(color: Color(0xFFD9F2E3), height: 1.4)),
+            const SizedBox(height: 14),
+            Row(children: [
+              _summaryChip(Icons.assignment_outlined,
+                  '${data.openRequests} open requests'),
+              const SizedBox(width: 8),
+              _summaryChip(Icons.event_available_outlined,
+                  '${data.activeBookings} active bookings'),
+            ]),
+          ]),
+        ),
+      ),
       if (data.partialNote.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -194,17 +237,24 @@ class AdminDashboardBody extends StatelessWidget {
           Row(children: [
             const Expanded(
                 child: Text('Overview',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
-            if (data.isDemo) const DemoBadge(),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16.5,
+                        letterSpacing: -0.2))),
+            if (onRefresh != null)
+              IconButton(
+                  tooltip: 'Refresh',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onRefresh,
+                  icon: const Icon(Icons.refresh, color: AppColors.primary)),
           ]),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           GridView.count(
             crossAxisCount: 2,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
             childAspectRatio: 1.06,
             children: [
               AdminKpiCard(
@@ -251,12 +301,17 @@ class AdminDashboardBody extends StatelessWidget {
                   onTap: () => context.push('/admin/bookings')),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Card(
+            color: AppColors.tint,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: const BorderSide(color: Color(0xFFCFEBDB))),
             child: ListTile(
               leading: const Icon(Icons.account_balance_wallet_outlined,
                   color: AppColors.primary),
-              title: const Text('Registration fees collected'),
+              title: const Text('Registration fees collected',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
               trailing: Text(pkr(data.feesCollected),
                   style: const TextStyle(
                       fontSize: 17,
@@ -316,10 +371,8 @@ class AdminDashboardBody extends StatelessWidget {
                 child: ListTile(
                   leading: const Icon(Icons.history_outlined,
                       color: AppColors.primary),
-                  title: data.isDemo
-                      ? adminDemoTitle(title)
-                      : Text(title,
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                  title: Text(title,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: subtitle.isEmpty ? null : Text(subtitle),
                 ),
               ),
@@ -329,6 +382,26 @@ class AdminDashboardBody extends StatelessWidget {
   }
 }
 
+Widget _summaryChip(IconData icon, String label) => Flexible(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+            color: Colors.white24, borderRadius: BorderRadius.circular(999)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 15, color: Colors.white),
+          const SizedBox(width: 6),
+          Flexible(
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600))),
+        ]),
+      ),
+    );
+
 /// SCR-123 Admin dashboard.
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -337,7 +410,7 @@ class AdminDashboardScreen extends StatefulWidget {
 }
 
 class _AdminDashboardState extends State<AdminDashboardScreen> {
-  int _retry = 0;
+  int _refresh = 0;
 
   @override
   Widget build(BuildContext context) => AdminGate(
@@ -345,25 +418,27 @@ class _AdminDashboardState extends State<AdminDashboardScreen> {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Dashboard'),
           body: !adminBackendReady
-              ? AdminDashboardBody(
-                  data: AdminDashboardData.demoLive,
-                  onRetry: () => setState(() => _retry++))
+              ? const AdminEmptyState(
+                  title: 'Sign in to view the dashboard',
+                  subtitle: 'Live users, workers, requests and payments appear '
+                      'here after admin sign-in.')
               : FutureBuilder<AdminDashboardData>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   future: _loadDashboard(),
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin dashboard', snap.error!);
-                      return AdminDashboardBody(
-                          data: AdminDashboardData.demoLive,
-                          onRetry: () => setState(() => _retry++));
+                      return AdminEmptyState(
+                          title: 'Dashboard could not be loaded',
+                          subtitle: 'Check your connection and load it again.',
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
                     return AdminDashboardBody(
                         data: snap.data!,
-                        onRetry: () => setState(() => _retry++));
+                        onRefresh: () => setState(() => _refresh++));
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 0),
@@ -382,32 +457,11 @@ class AdminApprovalsScreen extends StatefulWidget {
 
 class _AdminApprovalsState extends State<AdminApprovalsScreen> {
   String _q = '';
-  int _retry = 0;
+  int _refresh = 0;
 
   /// Real items decided in this session: hidden immediately
   /// (optimistic), restored if the backend call fails (v5.1.7).
   final Set<String> _hidden = {};
-
-  /// Pending-only demo queue; decided items are filtered out from
-  /// the persisted DemoStore decisions, never re-seeded.
-  List<AdminDemoRow> get _demo => demoPendingWorkers();
-
-  @override
-  void initState() {
-    super.initState();
-    DemoStore.instance.ensureLoaded();
-    DemoStore.instance.addListener(_onDemoChanged);
-  }
-
-  @override
-  void dispose() {
-    DemoStore.instance.removeListener(_onDemoChanged);
-    super.dispose();
-  }
-
-  void _onDemoChanged() {
-    if (mounted) setState(() {});
-  }
 
   bool _matches(Map<String, dynamic> m) =>
       _q.isEmpty ||
@@ -415,7 +469,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           .toLowerCase()
           .contains(_q.toLowerCase());
 
-  Future<void> _approve(Map<String, dynamic> m, bool isDemo) async {
+  Future<void> _approve(Map<String, dynamic> m) async {
     // v5.1.10: payment never blocks approval. An unverified fee
     // needs an explicit "Approve anyway" confirmation, and the
     // override is audit-logged with the fee state.
@@ -433,17 +487,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           confirmLabel: 'Approve anyway');
       if (!ok || !mounted) return;
     }
-    if (isDemo) {
-      DemoStore.instance
-          .decideQueueItem(adminQueueApprovals, '${m['id']}', 'approved');
-      adminSnack(
-          context,
-          override
-              ? 'Demo: ${adminStr(m, 'displayName')} approved anyway '
-                  '(fee ${fee.label.toLowerCase()}).'
-              : 'Demo: ${adminStr(m, 'displayName')} approved.');
-      return;
-    }
+
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hidden.add('${m['id']}'));
     final ok = await adminCall(context, 'approveWorker', {'workerId': m['id']},
@@ -456,17 +500,12 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
-  Future<void> _reject(Map<String, dynamic> m, bool isDemo) async {
+  Future<void> _reject(Map<String, dynamic> m) async {
     final reason = await promptReason(context,
         title: 'Reject ${adminStr(m, 'displayName')}?',
         hint: 'The worker will see this reason');
     if (reason == null || !mounted) return;
-    if (isDemo) {
-      DemoStore.instance
-          .decideQueueItem(adminQueueApprovals, '${m['id']}', 'rejected');
-      adminSnack(context, 'Demo: application rejected.');
-      return;
-    }
+
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hidden.add('${m['id']}'));
     final ok = await adminCall(
@@ -475,7 +514,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
-  Widget _card(Map<String, dynamic> m, {required bool isDemo}) {
+  Widget _card(Map<String, dynamic> m) {
     final name = adminStr(m, 'displayName', 'Worker');
     return Card(
       child: Padding(
@@ -493,11 +532,8 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  if (isDemo)
-                    adminDemoTitle(name)
-                  else
-                    Text(name,
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(name,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
                   Text(
                       '${adminStr(m, 'mainTrade')} • ${adminStr(m, 'areaLabel')}',
                       style: const TextStyle(
@@ -508,27 +544,14 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           // Fee state is always visible before deciding (v5.1.10):
           // Paid / Pending / Unpaid, amount, method and date when a
           // payment exists.
-          if (isDemo)
-            AdminFeeStatusLine(worker: m)
-          else
-            AdminWorkerFeeLine(worker: m),
-          if (isDemo && adminStr(m, 'email').isNotEmpty)
-            AdminVerifiedLine(
-                icon: Icons.email_outlined,
-                value: adminStr(m, 'email'),
-                verified: m['emailVerified'] == true),
-          if (isDemo && adminStr(m, 'mobile').isNotEmpty)
-            AdminVerifiedLine(
-                icon: Icons.phone_android,
-                value: adminStr(m, 'mobile'),
-                verified: m['phoneVerified'] == true),
-          if (!isDemo) AdminContactLine(uid: '${m['id']}'),
+          AdminWorkerFeeLine(worker: m),
+          AdminContactLine(uid: '${m['id']}'),
           const SizedBox(height: 10),
           Row(children: [
             Expanded(
                 child: FilledButton.icon(
                     icon: const Icon(Icons.check, size: 18),
-                    onPressed: () => _approve(m, isDemo),
+                    onPressed: () => _approve(m),
                     label: Text(approvalNeedsFeeOverride(m)
                         ? 'Approve anyway'
                         : 'Approve'))),
@@ -538,7 +561,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                     icon: const Icon(Icons.close, size: 18),
                     style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.danger),
-                    onPressed: () => _reject(m, isDemo),
+                    onPressed: () => _reject(m),
                     label: const Text('Reject'))),
           ]),
         ]),
@@ -546,9 +569,8 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> rows, {required bool isDemo}) =>
+  Widget _list(List<Map<String, dynamic>> rows) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        if (isDemo) DemoBanner(onRetry: () => setState(() => _retry++)),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(children: [
@@ -575,7 +597,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
         for (final m in rows)
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _card(m, isDemo: isDemo)),
+              child: _card(m)),
       ]);
 
   @override
@@ -584,9 +606,9 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Worker approvals'),
           body: !adminBackendReady
-              ? _list(_demo.where(_matches).toList(), isDemo: true)
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('workers')
                       .where('status', isEqualTo: 'under_review')
@@ -594,8 +616,8 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin approvals', snap.error!);
-                      return _list(_demo.where(_matches).toList(),
-                          isDemo: true);
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
@@ -615,7 +637,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                             !_hidden.contains('${m['id']}'))
                         .where(_matches)
                         .toList();
-                    return _list(rows, isDemo: false);
+                    return _list(rows);
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 1),
@@ -634,26 +656,8 @@ class AdminPaymentsScreen extends StatefulWidget {
 
 class _AdminPaymentsState extends State<AdminPaymentsScreen> {
   String _q = '';
-  int _retry = 0;
+  int _refresh = 0;
   final Set<String> _hidden = {};
-  List<AdminDemoRow> get _demo => demoPendingPayments();
-
-  @override
-  void initState() {
-    super.initState();
-    DemoStore.instance.ensureLoaded();
-    DemoStore.instance.addListener(_onDemoChanged);
-  }
-
-  @override
-  void dispose() {
-    DemoStore.instance.removeListener(_onDemoChanged);
-    super.dispose();
-  }
-
-  void _onDemoChanged() {
-    if (mounted) setState(() {});
-  }
 
   bool _matches(Map<String, dynamic> m) =>
       _q.isEmpty ||
@@ -661,13 +665,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
           .toLowerCase()
           .contains(_q.toLowerCase());
 
-  Future<void> _verify(Map<String, dynamic> m, bool isDemo) async {
-    if (isDemo) {
-      DemoStore.instance
-          .decideQueueItem(adminQueuePayments, '${m['id']}', 'verified');
-      adminSnack(context, 'Demo: payment verified.');
-      return;
-    }
+  Future<void> _verify(Map<String, dynamic> m) async {
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hidden.add('${m['id']}'));
     final ok = await adminCall(context, 'verifyPayment', {'paymentId': m['id']},
@@ -679,16 +677,11 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
-  Future<void> _reject(Map<String, dynamic> m, bool isDemo) async {
+  Future<void> _reject(Map<String, dynamic> m) async {
     final reason = await promptReason(context,
         title: 'Reject payment?', hint: 'The worker will see this reason');
     if (reason == null || !mounted) return;
-    if (isDemo) {
-      DemoStore.instance
-          .decideQueueItem(adminQueuePayments, '${m['id']}', 'rejected');
-      adminSnack(context, 'Demo: payment rejected.');
-      return;
-    }
+
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hidden.add('${m['id']}'));
     final ok = await adminCall(
@@ -701,7 +694,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
-  Widget _card(Map<String, dynamic> m, {required bool isDemo}) {
+  Widget _card(Map<String, dynamic> m) {
     final evidence = adminStr(m, 'screenshotUrl', adminStr(m, 'evidenceUrl'));
     return Card(
       child: Padding(
@@ -709,11 +702,9 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
-                child: isDemo
-                    ? adminDemoTitle(adminStr(m, 'workerName', 'Worker'))
-                    : Text(adminStr(m, 'workerName', 'Worker'),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 15))),
+                child: Text(adminStr(m, 'workerName', 'Worker'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 15))),
             Text(pkr(adminNum(m, 'amount')),
                 style: const TextStyle(
                     fontWeight: FontWeight.w700,
@@ -727,15 +718,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
             Text(fmtAdminDate(m['createdAt']),
                 style: const TextStyle(
                     fontSize: 12, color: AppColors.textSecondary)),
-          AdminPaymentStatusLine(
-              info: paymentStatusInfo(isDemo ? {...m, 'simulated': true} : m)),
-          if (isDemo)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text('Simulated demo payment — no real money moved.',
-                  style:
-                      TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-            ),
+          AdminPaymentStatusLine(info: paymentStatusInfo(m)),
           if (evidence.isNotEmpty) ...[
             const SizedBox(height: 6),
             const Text('Payment evidence:',
@@ -754,7 +737,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
             Expanded(
                 child: FilledButton.icon(
                     icon: const Icon(Icons.check, size: 18),
-                    onPressed: () => _verify(m, isDemo),
+                    onPressed: () => _verify(m),
                     label: const Text('Verify'))),
             const SizedBox(width: 10),
             Expanded(
@@ -762,7 +745,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                     icon: const Icon(Icons.close, size: 18),
                     style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.danger),
-                    onPressed: () => _reject(m, isDemo),
+                    onPressed: () => _reject(m),
                     label: const Text('Reject'))),
           ]),
         ]),
@@ -770,9 +753,8 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> rows, {required bool isDemo}) =>
+  Widget _list(List<Map<String, dynamic>> rows) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        if (isDemo) DemoBanner(onRetry: () => setState(() => _retry++)),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(children: [
@@ -799,7 +781,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
         for (final m in rows)
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _card(m, isDemo: isDemo)),
+              child: _card(m)),
       ]);
 
   @override
@@ -808,9 +790,9 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Payments'),
           body: !adminBackendReady
-              ? _list(_demo.where(_matches).toList(), isDemo: true)
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('feePayments')
                       .where('status', isEqualTo: 'pending')
@@ -818,8 +800,8 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin payments', snap.error!);
-                      return _list(_demo.where(_matches).toList(),
-                          isDemo: true);
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
@@ -839,7 +821,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                             !_hidden.contains('${m['id']}'))
                         .where(_matches)
                         .toList();
-                    return _list(rows, isDemo: false);
+                    return _list(rows);
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 2),
@@ -859,11 +841,9 @@ class AdminCategoriesScreen extends StatefulWidget {
 
 class _AdminCategoriesState extends State<AdminCategoriesScreen> {
   String _q = '';
-  int _retry = 0;
-  final List<AdminDemoRow> _demo = demoCategories();
+  int _refresh = 0;
 
-  Future<void> _edit(
-      {Map<String, dynamic>? existing, bool isDemo = false}) async {
+  Future<void> _edit({Map<String, dynamic>? existing}) async {
     final name = TextEditingController(text: adminStr(existing, 'name'));
     var pricing = adminStr(existing, 'pricingMode', 'negotiable');
     if (pricing != 'fixed' && pricing != 'negotiable') pricing = 'negotiable';
@@ -900,22 +880,9 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
       ),
     );
     if (ok != true || name.text.trim().isEmpty || !mounted) return;
-    if (isDemo || !adminBackendReady) {
-      setState(() {
-        if (existing == null) {
-          _demo.add({
-            'id': 'demo-c${DateTime.now().millisecondsSinceEpoch}',
-            'name': name.text.trim(),
-            'active': true,
-            'pricingMode': pricing,
-            'sortOrder': _demo.length + 1,
-          });
-        } else {
-          existing['name'] = name.text.trim();
-          existing['pricingMode'] = pricing;
-        }
-      });
-      adminSnack(context, 'Demo: category saved.');
+    if (!adminBackendReady) {
+      adminSnack(
+          context, 'Sign in with your admin account to change categories.');
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
@@ -945,11 +912,10 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
     }
   }
 
-  Future<void> _toggle(Map<String, dynamic> m, bool value, bool isDemo) async {
-    if (isDemo || !adminBackendReady) {
-      setState(() => m['active'] = value);
+  Future<void> _toggle(Map<String, dynamic> m, bool value) async {
+    if (!adminBackendReady) {
       adminSnack(
-          context, 'Demo: category is now ${value ? 'visible' : 'disabled'}.');
+          context, 'Sign in with your admin account to change categories.');
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
@@ -960,22 +926,13 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
     await auditAdmin('category_toggle');
   }
 
-  Future<void> _move(List<Map<String, dynamic>> rows, int index, int delta,
-      bool isDemo) async {
+  Future<void> _move(
+      List<Map<String, dynamic>> rows, int index, int delta) async {
     final other = index + delta;
     if (other < 0 || other >= rows.length) return;
-    if (isDemo || !adminBackendReady) {
-      setState(() {
-        final row = _demo
-            .removeAt(_demo.indexWhere((d) => d['id'] == rows[index]['id']));
-        _demo.insert(
-            _demo.indexWhere((d) => d['id'] == rows[other]['id']) +
-                (delta > 0 ? 1 : 0),
-            row);
-        for (var i = 0; i < _demo.length; i++) {
-          _demo[i]['sortOrder'] = i + 1;
-        }
-      });
+    if (!adminBackendReady) {
+      adminSnack(
+          context, 'Sign in with your admin account to change categories.');
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
@@ -989,7 +946,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
     await auditAdmin('category_reorder');
   }
 
-  Widget _list(List<Map<String, dynamic>> rows, {required bool isDemo}) {
+  Widget _list(List<Map<String, dynamic>> rows) {
     final sorted = [...rows]..sort((a, b) =>
         adminNum(a, 'sortOrder', 999).compareTo(adminNum(b, 'sortOrder', 999)));
     final visible = sorted
@@ -998,7 +955,6 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
             adminStr(m, 'name').toLowerCase().contains(_q.toLowerCase()))
         .toList();
     return ListView(padding: const EdgeInsets.only(bottom: 80), children: [
-      if (isDemo) DemoBanner(onRetry: () => setState(() => _retry++)),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
         child: AdminSearchField(
@@ -1008,7 +964,8 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
       if (visible.isEmpty)
         const Padding(
             padding: EdgeInsets.all(24),
-            child: Text('No category found.', textAlign: TextAlign.center)),
+            child: Text('No categories yet. Tap + to add the first one.',
+                textAlign: TextAlign.center)),
       for (var i = 0; i < visible.length; i++)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -1022,26 +979,22 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
                       visualDensity: VisualDensity.compact,
                       onPressed: i == 0
                           ? null
-                          : () => _move(
-                              sorted, sorted.indexOf(visible[i]), -1, isDemo)),
+                          : () =>
+                              _move(sorted, sorted.indexOf(visible[i]), -1)),
                   IconButton(
                       icon: const Icon(Icons.arrow_downward, size: 18),
                       visualDensity: VisualDensity.compact,
                       onPressed: i == visible.length - 1
                           ? null
-                          : () => _move(
-                              sorted, sorted.indexOf(visible[i]), 1, isDemo)),
+                          : () => _move(sorted, sorted.indexOf(visible[i]), 1)),
                 ]),
                 Expanded(
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (isDemo)
-                          adminDemoTitle(adminStr(visible[i], 'name'))
-                        else
-                          Text(adminStr(visible[i], 'name'),
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700)),
+                        Text(adminStr(visible[i], 'name'),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
                         Text(
                             '${visible[i]['active'] != false ? 'Visible to customers' : 'Disabled'}'
                             ' • ${adminStr(visible[i], 'pricingMode', 'negotiable')} price',
@@ -1051,11 +1004,10 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
                 ),
                 IconButton(
                     icon: const Icon(Icons.edit_outlined, size: 20),
-                    onPressed: () =>
-                        _edit(existing: visible[i], isDemo: isDemo)),
+                    onPressed: () => _edit(existing: visible[i])),
                 Switch(
                   value: visible[i]['active'] != false,
-                  onChanged: (v) => _toggle(visible[i], v, isDemo),
+                  onChanged: (v) => _toggle(visible[i], v),
                 ),
               ]),
             ),
@@ -1070,34 +1022,34 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Categories', showBack: true),
           body: !adminBackendReady
-              ? _list(_demo, isDemo: true)
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('categories')
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin categories', snap.error!);
-                      return _list(_demo, isDemo: true);
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
                     if (snap.data!.docs.isEmpty) {
-                      // Bundled list is in use until the owner adds the
-                      // live list; demo rows stay clearly labelled.
-                      return _list(_demo, isDemo: true);
+                      // Clean empty list: the + button adds the
+                      // first live category.
+                      return _list(const []);
                     }
                     final rows = snap.data!.docs
                         .map((d) => {...d.data(), 'id': d.id})
                         .toList();
-                    return _list(rows, isDemo: false);
+                    return _list(rows);
                   },
                 ),
           floatingActionButton: FloatingActionButton(
-              onPressed: () => _edit(isDemo: !adminBackendReady),
-              child: const Icon(Icons.add)),
+              onPressed: () => _edit(), child: const Icon(Icons.add)),
           bottomNavigationBar: const AdminNav(index: 4),
         ),
       );
@@ -1118,7 +1070,7 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
   final _jazzcash = TextEditingController();
   final _merchant = TextEditingController();
   bool _loaded = false;
-  bool _isDemo = false;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -1130,7 +1082,7 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
     if (!adminBackendReady) {
       setState(() {
         _loaded = true;
-        _isDemo = true;
+        _loadFailed = true;
       });
       return;
     }
@@ -1153,15 +1105,16 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
       if (mounted) {
         setState(() {
           _loaded = true;
-          _isDemo = true;
+          _loadFailed = true;
         });
       }
     }
   }
 
   Future<void> _save() async {
-    if (_isDemo && !adminBackendReady) {
-      adminSnack(context, 'Demo: fee settings saved on this phone only.');
+    if (!adminBackendReady) {
+      adminSnack(
+          context, 'Sign in with your admin account to save fee settings.');
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
@@ -1175,7 +1128,7 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
       }, SetOptions(merge: true));
       await auditAdmin('fee_settings_change');
       if (mounted) {
-        setState(() => _isDemo = false);
+        setState(() => _loadFailed = false);
         adminSnack(context, 'Fee settings saved.');
       }
     } catch (e) {
@@ -1197,8 +1150,11 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
           body: !_loaded
               ? const Center(child: CircularProgressIndicator())
               : ListView(padding: const EdgeInsets.all(16), children: [
-                  if (_isDemo) ...[
-                    const DemoBanner(),
+                  if (_loadFailed) ...[
+                    const AdminNotice(
+                        message: 'Saved fee settings could not be read. '
+                            'Check your connection, then load this '
+                            'screen again before saving.'),
                     const SizedBox(height: 12),
                   ],
                   AppField(
@@ -1247,35 +1203,11 @@ class AdminSupportScreen extends StatefulWidget {
 
 class _AdminSupportState extends State<AdminSupportScreen> {
   String _q = '';
-  int _retry = 0;
+  int _refresh = 0;
   final Set<String> _hidden = {};
-  List<AdminDemoRow> get _demo => demoTickets();
-
-  @override
-  void initState() {
-    super.initState();
-    DemoStore.instance.ensureLoaded();
-    DemoStore.instance.addListener(_onDemoChanged);
-  }
-
-  @override
-  void dispose() {
-    DemoStore.instance.removeListener(_onDemoChanged);
-    super.dispose();
-  }
-
-  void _onDemoChanged() {
-    if (mounted) setState(() {});
-  }
 
   Future<void> _resolve(Map<String, dynamic> m,
-      {required bool isDemo, DocumentReference? ref}) async {
-    if (isDemo) {
-      DemoStore.instance
-          .decideQueueItem(adminQueueTickets, '${m['id']}', 'resolved');
-      adminSnack(context, 'Demo: ticket resolved.');
-      return;
-    }
+      {required DocumentReference? ref}) async {
     if (ref == null) return;
     setState(() => _hidden.add('${m['id']}'));
     try {
@@ -1323,14 +1255,12 @@ class _AdminSupportState extends State<AdminSupportScreen> {
       ]);
 
   Widget _ticketCard(Map<String, dynamic> m,
-      {required bool isDemo, DocumentReference? ref}) {
+      {required DocumentReference? ref}) {
     final status = adminStr(m, 'status', 'open');
     return Card(
       child: ListTile(
-        title: isDemo
-            ? adminDemoTitle(adminStr(m, 'subject', 'Ticket'))
-            : Text(adminStr(m, 'subject', 'Ticket'),
-                style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Text(adminStr(m, 'subject', 'Ticket'),
+            style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text([
           adminStr(m, 'message'),
           if (fmtAdminDate(m['createdAt']).isNotEmpty)
@@ -1339,15 +1269,14 @@ class _AdminSupportState extends State<AdminSupportScreen> {
         trailing: status == 'resolved'
             ? const AdminStatusChip('resolved')
             : TextButton(
-                onPressed: () => _resolve(m, isDemo: isDemo, ref: ref),
+                onPressed: () => _resolve(m, ref: ref),
                 child: const Text('Resolve')),
       ),
     );
   }
 
-  Widget _list(List<Widget> tickets, {required bool isDemo}) =>
+  Widget _list(List<Widget> tickets) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        if (isDemo) DemoBanner(onRetry: () => setState(() => _retry++)),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: AdminSearchField(
@@ -1371,14 +1300,9 @@ class _AdminSupportState extends State<AdminSupportScreen> {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Support tickets'),
           body: !adminBackendReady
-              ? _list(
-                  _demo
-                      .where(_matches)
-                      .map((m) => _ticketCard(m, isDemo: true))
-                      .toList(),
-                  isDemo: true)
+              ? const AdminEmptyState()
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
+                  key: ValueKey(_refresh),
                   stream: FirebaseFirestore.instance
                       .collection('supportTickets')
                       .where('status', isEqualTo: 'open')
@@ -1387,12 +1311,8 @@ class _AdminSupportState extends State<AdminSupportScreen> {
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin support', snap.error!);
-                      return _list(
-                          _demo
-                              .where(_matches)
-                              .map((m) => _ticketCard(m, isDemo: true))
-                              .toList(),
-                          isDemo: true);
+                      return AdminEmptyState(
+                          onRefresh: () => setState(() => _refresh++));
                     }
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
@@ -1403,9 +1323,9 @@ class _AdminSupportState extends State<AdminSupportScreen> {
                             !_hidden.contains(d.id))
                         .where((d) => _matches(d.data()))
                         .map((d) => _ticketCard({...d.data(), 'id': d.id},
-                            isDemo: false, ref: d.reference))
+                            ref: d.reference))
                         .toList();
-                    return _list(tickets, isDemo: false);
+                    return _list(tickets);
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 3),

@@ -22,12 +22,12 @@ final selectedCategoryProvider = StateProvider<String>((ref) => 'All');
 // ---------------------------------------------------------------------------
 // Live connection status (v5.1.8)
 //
-// "Demo everywhere" was impossible to diagnose on the phone because empty
-// collections, query errors, rules refusals and plain offline all collapsed
-// into the same Demo banner. This probe separates them: it makes one small
-// server-only Firestore read (`categories`, readable signed-out) so the UI
-// can honestly say "Connected to live server" only when the server actually
-// answered, and "Offline — showing demo" when it did not.
+// Empty collections, query errors, rules refusals and plain offline
+// must not collapse into one vague state. This probe separates them:
+// it makes one small server-only Firestore read (`categories`,
+// readable signed-out) so the UI can honestly say "Connected to live
+// server" only when the server actually answered, and "Offline" when
+// it did not. Only real registered users/workers are ever shown.
 
 enum ConnectionKind { connected, offline }
 
@@ -54,8 +54,7 @@ class ConnectionStatus {
 
   bool get isConnected => kind == ConnectionKind.connected;
 
-  String get headline =>
-      isConnected ? 'Connected to live server' : 'Offline — showing demo';
+  String get headline => isConnected ? 'Connected to live server' : 'Offline';
 
   String get subtitle {
     if (isConnected) {
@@ -63,11 +62,8 @@ class ConnectionStatus {
           ? 'Live workers, requests and chats come from the server.'
           : 'The server is reachable. Sign in to send requests and chat.';
     }
-    return signedIn
-        ? 'The live server could not be reached, so sample demo '
-            'content is shown below your live section.'
-        : 'The live server could not be reached. Sign in and check '
-            'your internet connection, then retry.';
+    return 'The live server could not be reached. Workers, requests '
+        'and chats will update when the connection returns.';
   }
 }
 
@@ -100,7 +96,7 @@ Future<ConnectionStatus> probeConnection({
 }
 
 /// Actual Firestore reachability + auth state. Re-probes when the signed-in
-/// user changes; invalidate it (Retry buttons do) to probe again.
+/// user changes; invalidate it to probe again.
 final connectionStatusProvider = FutureProvider<ConnectionStatus>((ref) {
   final user = ref.watch(authStateProvider).valueOrNull;
   final signedIn = user != null ||
@@ -126,7 +122,7 @@ final connectionStatusProvider = FutureProvider<ConnectionStatus>((ref) {
 ///
 /// Approved workers are listed even when their availability toggle is off
 /// (the card shows "Busy"): hiding them made a live server with real but
-/// busy workers look exactly like an empty demo backend, because a worker
+/// busy workers look exactly like an empty backend, because a worker
 /// document starts `available: false` and stays that way until the worker
 /// flips the toggle after approval. Available workers rank first, then
 /// nearest, then best rated. Category matching ignores case and stray
@@ -169,10 +165,10 @@ List<Worker> filterWorkers(
 /// query is permitted signed-in or signed-out.
 ///
 /// An empty first snapshot from the local cache is held briefly for the
-/// server snapshot, so a live list does not flash the demo section on every
-/// cold start; if the server never answers (genuinely offline) the empty
-/// list is emitted and the UI shows its offline state above the demo
-/// section. Cached real workers are emitted at once — they are real data.
+/// server snapshot, so a live list does not flash its empty state on
+/// every cold start; if the server never answers (genuinely offline)
+/// the empty list is emitted and the UI shows its offline state.
+/// Cached real workers are emitted at once — they are real data.
 final workersProvider =
     StreamProvider.family<List<Worker>, String>((ref, category) {
   if (!firebaseReady) return Stream.value(const []);

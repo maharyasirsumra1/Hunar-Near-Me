@@ -4,11 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/journey_logic.dart'
-    show feeStatusInfo, offerDocShape, statusLabel;
+    show feeStatusInfo, offerDocShape, statusLabel, tradeMatchesCategory;
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart' show firebaseReady;
 import '../../core/theme/app_colors.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat;
@@ -25,27 +24,34 @@ class WorkerNav extends StatelessWidget {
   const WorkerNav({super.key, required this.index});
   final int index;
   @override
-  Widget build(BuildContext context) => NavigationBar(
-        selectedIndex: index,
-        backgroundColor: Colors.white,
-        indicatorColor: AppColors.tint,
-        onDestinationSelected: (i) => context.go([
-          '/worker',
-          '/worker/requests',
-          '/worker/jobs',
-          '/chats',
-          '/profile'
-        ][i]),
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.dashboard_outlined), label: 'Dashboard'),
-          NavigationDestination(
-              icon: Icon(Icons.inbox_outlined), label: 'Requests'),
-          NavigationDestination(icon: Icon(Icons.work_outline), label: 'Jobs'),
-          NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
-          NavigationDestination(
-              icon: Icon(Icons.person_outline), label: 'Profile'),
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const NotificationHost(),
+          NavigationBar(
+            selectedIndex: index,
+            backgroundColor: Colors.white,
+            indicatorColor: AppColors.tint,
+            onDestinationSelected: (i) => context.go([
+              '/worker',
+              '/worker/requests',
+              '/worker/jobs',
+              '/chats',
+              '/profile'
+            ][i]),
+            destinations: const [
+              NavigationDestination(
+                  icon: Icon(Icons.dashboard_outlined), label: 'Dashboard'),
+              NavigationDestination(
+                  icon: Icon(Icons.inbox_outlined), label: 'Requests'),
+              NavigationDestination(
+                  icon: Icon(Icons.work_outline), label: 'Jobs'),
+              NavigationDestination(
+                  icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
+              NavigationDestination(
+                  icon: Icon(Icons.person_outline), label: 'Profile'),
+            ],
+          ),
         ],
       );
 }
@@ -72,13 +78,6 @@ class WorkerDashboardScreen extends StatelessWidget {
                     width: 220,
                     child: PrimaryButton(
                         label: 'Login', onPressed: () => context.go('/login'))),
-                const SizedBox(height: 10),
-                SizedBox(
-                    width: 220,
-                    child: OutlineButtonX(
-                        label: 'View demo requests',
-                        icon: Icons.inbox_outlined,
-                        onPressed: () => context.go('/worker/requests'))),
               ]),
             ))
           : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -92,63 +91,17 @@ class WorkerDashboardScreen extends StatelessWidget {
                 }
                 final m = snap.data?.data();
                 if (m == null) {
-                  // No profile yet / backend not set up: alive demo dashboard
-                  // plus the real next step, never a dead end (v5.1.1).
-                  return ListView(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      children: [
-                        const DemoBanner(),
-                        Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const Card(
-                                    child: ListTile(
-                                  title: Row(children: [
-                                    Flexible(
-                                        child: Text('Bilal Hussain',
-                                            style: TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 17))),
-                                    Padding(
-                                        padding: EdgeInsets.only(left: 6),
-                                        child: DemoBadge()),
-                                  ]),
-                                  subtitle: Text(
-                                      'Electrician • Johar Town, Lahore\n'
-                                      'Worker • Application: Approved • Fee: Paid'),
-                                  isThreeLine: true,
-                                )),
-                                const SizedBox(height: 10),
-                                const Card(
-                                    child: ListTile(
-                                  leading: Icon(Icons.payments_outlined,
-                                      color: AppColors.primary),
-                                  title: Text('Earnings: Rs. 12,500',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w700)),
-                                  subtitle: Text('18 completed jobs (Demo)'),
-                                )),
-                                const SizedBox(height: 14),
-                                PrimaryButton(
-                                    label: 'Create worker profile',
-                                    onPressed: () =>
-                                        context.push('/worker/profile')),
-                                const SizedBox(height: 10),
-                                OutlineButtonX(
-                                    label: 'View demo requests',
-                                    icon: Icons.inbox_outlined,
-                                    onPressed: () =>
-                                        context.go('/worker/requests')),
-                                const SizedBox(height: 10),
-                                OutlineButtonX(
-                                    label: 'Customer view',
-                                    icon: Icons.home_outlined,
-                                    onPressed: () => context.go('/home')),
-                              ]),
-                        ),
-                      ]);
+                  // No worker profile yet: clean empty state with the
+                  // real next step.
+                  return FriendlyEmpty(
+                    icon: Icons.handyman_outlined,
+                    title: 'No worker profile yet',
+                    subtitle: 'Create your worker profile, submit it for admin '
+                        'review, and new requests for your trade will '
+                        'appear here.',
+                    actionLabel: 'Create worker profile',
+                    onAction: () => context.push('/worker/profile'),
+                  );
                 }
                 final status = m['status'] as String? ?? 'draft';
                 final fee = feeStatusInfo(m);
@@ -347,7 +300,8 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
         try {
           final doc = await _db.collection('users').doc(me).get();
           contactVerified = doc.data()?['emailVerified'] == true ||
-              doc.data()?['phoneVerified'] == true;
+              doc.data()?['phoneVerified'] == true ||
+              doc.data()?['emailOtpVerified'] == true;
         } catch (_) {}
       }
       if (!contactVerified) {
@@ -608,96 +562,9 @@ class WorkerRequestsScreen extends StatefulWidget {
 }
 
 class _WorkerRequestsState extends State<WorkerRequestsScreen> {
-  bool _showDemo = false;
-  int _retry = 0;
-
   /// Real requests decided in this session (offer sent / declined):
   /// hidden immediately, restored if the backend write fails.
   final Set<String> _hidden = {};
-
-  Widget _demoRequests({VoidCallback? onRetry}) => ListenableBuilder(
-        listenable: DemoStore.instance,
-        builder: (context, _) {
-          // Pending-only: accepted/declined demo requests are filtered
-          // out from persisted decisions and never reappear (v5.1.7).
-          final pending = DemoStore.instance.workerRequests();
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 16),
-            children: [
-              DemoBanner(onRetry: onRetry),
-              const SizedBox(height: 8),
-              if (pending.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                      'No new requests. Accepted and declined requests do not come back.',
-                      textAlign: TextAlign.center),
-                ),
-              for (final r in pending)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                      child: Row(children: [
-                                    Flexible(
-                                        child: Text(
-                                            '${r.category} • ${r.areaLabel}',
-                                            style: const TextStyle(
-                                                fontWeight: FontWeight.w700))),
-                                    const Padding(
-                                        padding: EdgeInsets.only(left: 6),
-                                        child: DemoBadge()),
-                                  ])),
-                                  Text(pkr(r.price),
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.primary)),
-                                ]),
-                            const SizedBox(height: 4),
-                            Text(r.description),
-                            const SizedBox(height: 10),
-                            Wrap(spacing: 10, runSpacing: 8, children: [
-                              FilledButton(
-                                  onPressed: () {
-                                    final booking = DemoStore.instance
-                                        .acceptWorkerRequest(r);
-                                    _snack(context,
-                                        'Demo offer sent; a job has been created.');
-                                    context.push('/booking/${booking.id}');
-                                  },
-                                  child: const Text('Make offer')),
-                              OutlinedButton(
-                                  onPressed: () {
-                                    DemoStore.instance
-                                        .declineWorkerRequest(r.id);
-                                    _snack(context, 'Demo request declined.');
-                                  },
-                                  child: const Text('Decline')),
-                              OutlinedButton.icon(
-                                  onPressed: () => openChat(
-                                      context, 'demo_customer',
-                                      otherName: 'Customer (Demo)'),
-                                  icon: const Icon(Icons.chat_bubble_outline,
-                                      size: 18),
-                                  label: const Text('Chat')),
-                            ]),
-                          ]),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      );
 
   Future<void> _offer(
       BuildContext context,
@@ -819,150 +686,160 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/worker'),
           title: const Text('New requests')),
-      body: _showDemo
-          ? _demoRequests(
-              onRetry: () => setState(() {
-                    _showDemo = false;
-                    _retry++;
-                  }))
-          : me == null
-              ? FriendlyEmpty(
-                  icon: Icons.inbox_outlined,
-                  title: 'Sign in as a worker',
-                  subtitle: 'Sign in as a worker to see new requests.',
-                  actionLabel: 'Login',
-                  onAction: () => context.go('/login'),
-                  demoLabel: 'View demo requests',
-                  onDemo: () => setState(() => _showDemo = true),
-                )
-              : FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
-                  future: _db.collection('workers').doc(me).get(),
-                  builder: (context, ws) {
-                    if (ws.hasError) {
-                      logLoadError('worker profile for requests', ws.error!);
-                      return _demoRequests(
-                          onRetry: () => setState(() => _retry++));
+      body: me == null
+          ? FriendlyEmpty(
+              icon: Icons.inbox_outlined,
+              title: 'Sign in as a worker',
+              subtitle: 'Sign in as a worker to see new requests.',
+              actionLabel: 'Login',
+              onAction: () => context.go('/login'),
+            )
+          : FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              future: _db.collection('workers').doc(me).get(),
+              builder: (context, ws) {
+                if (ws.hasError) {
+                  logLoadError('worker profile for requests', ws.error!);
+                  return FriendlyEmpty(
+                    icon: Icons.cloud_off_outlined,
+                    title: 'Requests could not be loaded',
+                    subtitle:
+                        'New requests will appear here when the connection '
+                        'returns.\n${describeLoadError(ws.error!)}',
+                  );
+                }
+                if (!ws.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final trade = ws.data!.data()?['mainTrade'] as String? ?? '';
+                final myName =
+                    ws.data!.data()?['displayName'] as String? ?? 'Worker';
+                final decided = <String>{
+                  ...((ws.data!.data()?['declinedRequestIds'] as List?) ??
+                          const [])
+                      .map((e) => '$e'),
+                  ...((ws.data!.data()?['offeredRequestIds'] as List?) ??
+                          const [])
+                      .map((e) => '$e'),
+                };
+                if (trade.trim().isEmpty) {
+                  return FriendlyEmpty(
+                    icon: Icons.handyman_outlined,
+                    title: 'Set your profession first',
+                    subtitle:
+                        'Requests are matched to your trade. Add your main '
+                        'profession to your worker profile to receive them.',
+                    actionLabel: 'Worker profile',
+                    onAction: () => context.push('/worker/profile'),
+                  );
+                }
+                return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  // Category-only routing: only requests this worker was
+                  // notified about (notifiedWorkerIds is computed from
+                  // the request category), re-checked against my trade
+                  // here; status filtered client-side, no composite index.
+                  stream: _db
+                      .collection('requests')
+                      .where('notifiedWorkerIds', arrayContains: me)
+                      .limit(50)
+                      .snapshots(),
+                  builder: (context, snap) {
+                    if (snap.hasError) {
+                      logLoadError('worker requests', snap.error!);
+                      return FriendlyEmpty(
+                        icon: Icons.cloud_off_outlined,
+                        title: 'Requests could not be loaded',
+                        subtitle: 'New requests will appear here when the '
+                            'connection returns.\n${describeLoadError(snap.error!)}',
+                      );
                     }
-                    if (!ws.hasData) {
+                    if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    final trade =
-                        ws.data!.data()?['mainTrade'] as String? ?? '';
-                    final myName =
-                        ws.data!.data()?['displayName'] as String? ?? 'Worker';
-                    final decided = <String>{
-                      ...((ws.data!.data()?['declinedRequestIds'] as List?) ??
-                              const [])
-                          .map((e) => '$e'),
-                      ...((ws.data!.data()?['offeredRequestIds'] as List?) ??
-                              const [])
-                          .map((e) => '$e'),
-                    };
-                    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      // Rules-provable query: only requests this worker was
-                      // notified about (onRequestCreated sets notifiedWorkerIds);
-                      // status/category filtered client-side, no composite index.
-                      stream: _db
-                          .collection('requests')
-                          .where('notifiedWorkerIds', arrayContains: me)
-                          .limit(50)
-                          .snapshots(),
-                      builder: (context, snap) {
-                        if (snap.hasError) {
-                          logLoadError('worker requests', snap.error!);
-                          return _demoRequests(
-                              onRetry: () => setState(() => _retry++));
-                        }
-                        if (!snap.hasData) {
-                          return const Center(
-                              child: CircularProgressIndicator());
-                        }
-                        final docs = snap.data!.docs
-                            .where((d) =>
-                                d.data()['status'] == 'open' &&
-                                !_hidden.contains(d.id) &&
-                                !decided.contains(d.id) &&
-                                d.data()['customerId'] != me &&
-                                (trade.isEmpty ||
-                                    d.data()['category'] == trade) &&
-                                (d.data()['targetWorkerId'] == null ||
-                                    d.data()['targetWorkerId'] == me))
-                            .toList();
-                        if (docs.isEmpty) {
-                          return FriendlyEmpty(
-                            icon: Icons.inbox_outlined,
-                            title: 'No new requests yet',
-                            subtitle:
-                                'New requests for your trade will appear here live.',
-                            demoLabel: 'View demo requests',
-                            onDemo: () => setState(() => _showDemo = true),
-                          );
-                        }
-                        return ListView.separated(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: docs.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, i) {
-                            final d = docs[i];
-                            final r = d.data();
-                            final loc = (r['location'] as Map?) ?? const {};
-                            return Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Expanded(
-                                                child: Text(
-                                                    '${r['category'] ?? ''} • ${r['subService'] ?? ''}',
-                                                    style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w700))),
-                                            Text(
-                                                pkr((r['proposedPrice']
-                                                        as num?) ??
-                                                    0),
+                    final docs = snap.data!.docs
+                        .where((d) =>
+                            d.data()['status'] == 'open' &&
+                            !_hidden.contains(d.id) &&
+                            !decided.contains(d.id) &&
+                            d.data()['customerId'] != me &&
+                            tradeMatchesCategory(
+                                trade, '${d.data()['category'] ?? ''}') &&
+                            (d.data()['targetWorkerId'] == null ||
+                                d.data()['targetWorkerId'] == me))
+                        .toList();
+                    if (docs.isEmpty) {
+                      return const FriendlyEmpty(
+                        icon: Icons.inbox_outlined,
+                        title: 'No new requests yet',
+                        subtitle:
+                            'New requests for your trade will appear here live.',
+                      );
+                    }
+                    return ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: docs.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, i) {
+                        final d = docs[i];
+                        final r = d.data();
+                        final loc = (r['location'] as Map?) ?? const {};
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                            child: Text(
+                                                '${r['category'] ?? ''} • ${r['subService'] ?? ''}',
                                                 style: const TextStyle(
-                                                    fontWeight: FontWeight.w700,
-                                                    color: AppColors.primary)),
-                                          ]),
-                                      const SizedBox(height: 4),
-                                      Text(r['description'] as String? ?? ''),
-                                      Text(
-                                          '${loc['areaLabel'] ?? ''} ${loc['address'] ?? ''}',
-                                          style: const TextStyle(
-                                              color: AppColors.textSecondary,
-                                              fontSize: 12.5)),
-                                      const SizedBox(height: 10),
-                                      Wrap(
-                                          spacing: 10,
-                                          runSpacing: 8,
-                                          children: [
-                                            FilledButton(
-                                                onPressed: () =>
-                                                    _offer(context, d, myName),
-                                                child:
-                                                    const Text('Make offer')),
-                                            OutlinedButton(
-                                                onPressed: () => _decline(d),
-                                                child: const Text('Decline')),
-                                          ]),
-                                    ]),
-                              ),
-                            );
-                          },
+                                                    fontWeight:
+                                                        FontWeight.w700))),
+                                        Text(
+                                            pkr((r['proposedPrice'] as num?) ??
+                                                0),
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.primary)),
+                                      ]),
+                                  const SizedBox(height: 4),
+                                  Text(r['description'] as String? ?? ''),
+                                  Text(
+                                      '${loc['areaLabel'] ?? ''} ${loc['address'] ?? ''}',
+                                      style: const TextStyle(
+                                          color: AppColors.textSecondary,
+                                          fontSize: 12.5)),
+                                  const SizedBox(height: 10),
+                                  Wrap(spacing: 10, runSpacing: 8, children: [
+                                    FilledButton(
+                                        onPressed: () =>
+                                            _offer(context, d, myName),
+                                        child: const Text('Make offer')),
+                                    OutlinedButton(
+                                        onPressed: () => _decline(d),
+                                        child: const Text('Decline')),
+                                    OutlinedButton.icon(
+                                        onPressed: () => openChat(context,
+                                            r['customerId'] as String? ?? '',
+                                            otherName: 'Customer',
+                                            requestId: d.id),
+                                        icon: const Icon(
+                                            Icons.chat_bubble_outline,
+                                            size: 18),
+                                        label: const Text('Chat')),
+                                  ]),
+                                ]),
+                          ),
                         );
                       },
                     );
                   },
-                ),
+                );
+              },
+            ),
       bottomNavigationBar: const WorkerNav(index: 1),
     );
   }
@@ -976,44 +853,6 @@ class WorkerJobsScreen extends StatefulWidget {
 }
 
 class _WorkerJobsState extends State<WorkerJobsScreen> {
-  bool _showDemo = false;
-  int _retry = 0;
-
-  Widget _demoJobs({VoidCallback? onRetry}) => ListenableBuilder(
-        listenable: DemoStore.instance,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.only(bottom: 16),
-          children: [
-            DemoBanner(onRetry: onRetry),
-            const SizedBox(height: 8),
-            for (final b in DemoStore.instance.bookings())
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                child: Card(
-                  child: ListTile(
-                    title: Row(children: [
-                      Flexible(
-                          child: Text(b.category,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w700))),
-                      const Padding(
-                          padding: EdgeInsets.only(left: 6),
-                          child: DemoBadge()),
-                    ]),
-                    subtitle: Text(
-                        'Status: ${statusLabel(b.status)} • ${b.workerName}'),
-                    trailing: Text(pkr(b.price),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary)),
-                    onTap: () => context.push('/booking/${b.id}'),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      );
-
   @override
   Widget build(BuildContext context) {
     final me = _uid;
@@ -1021,73 +860,67 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/worker'),
           title: const Text('My jobs')),
-      body: _showDemo
-          ? _demoJobs(
-              onRetry: () => setState(() {
-                    _showDemo = false;
-                    _retry++;
-                  }))
-          : me == null
-              ? FriendlyEmpty(
-                  icon: Icons.work_outline,
-                  title: 'Sign in as a worker',
-                  subtitle: 'Sign in as a worker to see your jobs.',
-                  actionLabel: 'Login',
-                  onAction: () => context.go('/login'),
-                  demoLabel: 'View demo jobs',
-                  onDemo: () => setState(() => _showDemo = true),
-                )
-              : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
-                  stream: _db
-                      .collection('bookings')
-                      .where('workerId', isEqualTo: me)
-                      .snapshots(),
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      logLoadError('worker jobs', snap.error!);
-                      return _demoJobs(onRetry: () => setState(() => _retry++));
-                    }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    final docs = snap.data!.docs;
-                    if (docs.isEmpty) {
-                      return FriendlyEmpty(
-                        icon: Icons.work_outline,
-                        title: 'No jobs yet',
-                        subtitle:
-                            'Send offers on new requests; once booked, the job will appear here.',
-                        actionLabel: 'View new requests',
-                        onAction: () => context.go('/worker/requests'),
-                        demoLabel: 'View demo jobs',
-                        onDemo: () => setState(() => _showDemo = true),
-                      );
-                    }
-                    return ListView.separated(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: docs.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (context, i) {
-                        final b = docs[i].data();
-                        return Card(
-                          child: ListTile(
-                            title: Text(b['category'] as String? ?? 'Job',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700)),
-                            subtitle:
-                                Text('Status: ${statusLabel(b['status'])}'),
-                            trailing: Text(pkr((b['agreedPrice'] as num?) ?? 0),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.primary)),
-                            onTap: () => context.push('/booking/${docs[i].id}'),
-                          ),
-                        );
-                      },
+      body: me == null
+          ? FriendlyEmpty(
+              icon: Icons.work_outline,
+              title: 'Sign in as a worker',
+              subtitle: 'Sign in as a worker to see your jobs.',
+              actionLabel: 'Login',
+              onAction: () => context.go('/login'),
+            )
+          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _db
+                  .collection('bookings')
+                  .where('workerId', isEqualTo: me)
+                  .snapshots(),
+              builder: (context, snap) {
+                if (snap.hasError) {
+                  logLoadError('worker jobs', snap.error!);
+                  return FriendlyEmpty(
+                    icon: Icons.cloud_off_outlined,
+                    title: 'Jobs could not be loaded',
+                    subtitle: 'Your jobs will appear here when the connection '
+                        'returns.\n${describeLoadError(snap.error!)}',
+                  );
+                }
+                if (!snap.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final docs = snap.data!.docs;
+                if (docs.isEmpty) {
+                  return FriendlyEmpty(
+                    icon: Icons.work_outline,
+                    title: 'No jobs yet',
+                    subtitle:
+                        'Send offers on new requests; once booked, the job '
+                        'will appear here.',
+                    actionLabel: 'View new requests',
+                    onAction: () => context.go('/worker/requests'),
+                  );
+                }
+                return ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: docs.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (context, i) {
+                    final b = docs[i].data();
+                    return Card(
+                      child: ListTile(
+                        title: Text(b['category'] as String? ?? 'Job',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text('Status: ${statusLabel(b['status'])}'),
+                        trailing: Text(pkr((b['agreedPrice'] as num?) ?? 0),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primary)),
+                        onTap: () => context.push('/booking/${docs[i].id}'),
+                      ),
                     );
                   },
-                ),
+                );
+              },
+            ),
       bottomNavigationBar: const WorkerNav(index: 2),
     );
   }

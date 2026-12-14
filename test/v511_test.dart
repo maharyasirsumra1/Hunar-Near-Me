@@ -60,22 +60,28 @@ void main() {
       var calls = 0;
       final service = PlaceSuggestionService(fetcher: (uri) async {
         calls++;
-        expect(uri.queryParameters['countrycodes'], 'pk');
+        if (uri.host.contains('photon')) return '{"features":[]}';
+        // v5.1.12: worldwide search, no country filter, centre bias only.
+        expect(uri.queryParameters.containsKey('countrycodes'), isFalse);
         expect(uri.queryParameters['addressdetails'], '1');
+        expect(uri.queryParameters['dedupe'], '1');
+        expect(uri.queryParameters['limit'], '10');
         expect(uri.queryParameters['viewbox'], isNotNull);
         return _nominatimJson;
       });
       const centre = LatLng(31.4697, 74.2728);
       final first = await service.search('johar', centre);
-      expect(first.length, 2);
-      expect(first.first.name, 'Johar Town');
+      expect(first.first.name, contains('Johar Town'));
       expect(first.first.address, contains('Lahore'));
       expect(first.first.distanceKm, lessThan(0.1));
+      final callsAfterFirst = calls;
       final second = await service.search('johar', centre);
-      expect(second.length, 2);
-      expect(calls, 1, reason: 'repeat query served from cache');
-      expect(await service.search('jo', centre), isEmpty,
-          reason: 'under 3 chars never hits the API');
+      expect(second.length, first.length);
+      expect(calls, callsAfterFirst, reason: 'repeat query served from cache');
+      final localOnly = await service.search('jo', centre);
+      expect(localOnly, isNotEmpty,
+          reason: '2 chars: instant local dataset, no API call');
+      expect(calls, callsAfterFirst);
     });
 
     test('debouncer drops stale tasks, only latest runs', () async {
@@ -94,7 +100,7 @@ void main() {
     _phoneSize(tester);
     PlaceSuggestion? picked;
     final service =
-        PlaceSuggestionService(fetcher: (_) async => _nominatimJson);
+        PlaceSuggestionService(fetcher: (uri) async => uri.host.contains('photon') ? '{"features":[]}' : _nominatimJson);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SuggestionDropdown(
@@ -108,10 +114,13 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pump();
-    expect(find.text('Johar Town'), findsOneWidget);
+    expect(find.textContaining('Johar Town'), findsWidgets);
     expect(find.textContaining('Lahore'), findsWidgets);
-    await tester.tap(find.text('Johar Town'));
-    expect(picked?.name, 'Johar Town');
+    await tester.tap(find.textContaining('Johar Town').first);
+    expect(picked?.name, contains('Johar Town'));
+    // Exact selected coordinates preserved (no city-centre snapping).
+    expect(picked?.point.latitude, closeTo(31.4697, 0.001));
+    expect(picked?.point.longitude, closeTo(74.2728, 0.001));
     expect(tester.takeException(), isNull);
   });
 
@@ -119,7 +128,7 @@ void main() {
       (tester) async {
     _phoneSize(tester);
     String? servicePicked;
-    final service = PlaceSuggestionService(fetcher: (_) async => '[]');
+    final service = PlaceSuggestionService(fetcher: (uri) async => uri.host.contains('photon') ? '{"features":[]}' : '[]');
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SuggestionDropdown(

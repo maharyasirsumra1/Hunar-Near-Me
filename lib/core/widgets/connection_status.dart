@@ -8,8 +8,7 @@ import '../theme/app_colors.dart';
 ///
 /// Driven by [connectionStatusProvider], which makes a real server-only
 /// Firestore read: "Connected to live server" is shown only when the
-/// server actually answered, otherwise "Offline — showing demo" with the
-/// reason. Retry re-probes and refreshes the live worker list.
+/// server actually answered, otherwise "Offline" with the reason.
 class ConnectionStatusCard extends ConsumerWidget {
   const ConnectionStatusCard({super.key});
 
@@ -18,7 +17,7 @@ class ConnectionStatusCard extends ConsumerWidget {
     final status = ref.watch(connectionStatusProvider);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         child: status.when(
           loading: () => const Row(children: [
             SizedBox(
@@ -34,7 +33,7 @@ class ConnectionStatusCard extends ConsumerWidget {
           error: (e, _) => _row(
             ref,
             connected: false,
-            headline: 'Offline — showing demo',
+            headline: 'Offline',
             subtitle: 'The live connection could not be checked.',
             detail: '$e',
           ),
@@ -82,14 +81,6 @@ class ConnectionStatusCard extends ConsumerWidget {
                       color: AppColors.textSecondary, fontSize: 11.5)),
             ],
           ]),
-        ),
-        IconButton(
-          tooltip: 'Check connection again',
-          icon: const Icon(Icons.refresh, color: AppColors.primary),
-          onPressed: () {
-            ref.invalidate(connectionStatusProvider);
-            ref.invalidate(workersProvider);
-          },
         ),
       ]);
 }

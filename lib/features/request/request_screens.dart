@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -8,7 +10,6 @@ import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
@@ -22,12 +23,18 @@ class RequestRepository {
   Future<List<String>> eligibleWorkerIds(
       RequestDraft d, String customerId) async {
     try {
-      final snap = await FirebaseFirestore.instance
+      // Category-only routing: approved + available workers in this
+      // trade are notified, wherever they are. Distance/radius must
+      // not silently drop a matching worker from notifiedWorkerIds.
+      var query = FirebaseFirestore.instance
           .collection('workers')
-          .where('status', isEqualTo: 'approved')
-          .limit(200)
-          .get()
-          .timeout(const Duration(seconds: 8));
+          .where('status', isEqualTo: 'approved');
+      final target = d.targetWorkerId;
+      if (target == null || target.isEmpty) {
+        query = query.where('mainTrade', isEqualTo: d.category);
+      }
+      final snap =
+          await query.limit(200).get().timeout(const Duration(seconds: 8));
       return eligibleNotifiedWorkerIds(
         workers: snap.docs.map((doc) {
           final data = {...doc.data()};
@@ -40,8 +47,7 @@ class RequestRepository {
         category: d.category,
         customerId: customerId,
         targetWorkerId: d.targetWorkerId,
-        lat: d.location?.lat,
-        lng: d.location?.lng,
+        // No lat/lng: category is the only routing filter.
       );
     } catch (e) {
       logLoadError('eligible workers', e);
@@ -91,7 +97,7 @@ class RequestRepository {
   /// notify just the newly added ones.
   Future<void> refreshNotifiedWorkers(String requestId) async {
     final u = FirebaseAuth.instance.currentUser;
-    if (u == null || isDemoId(requestId)) return;
+    if (u == null) return;
     try {
       final db = FirebaseFirestore.instance;
       final ref = db.collection('requests').doc(requestId);
@@ -155,6 +161,87 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
   final _desc = TextEditingController();
   String _sub = 'General work';
   DateTime? _when;
+  LocationPoint? _picked;
+  bool _continuing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Restore anything already entered: if this screen is rebuilt
+    // (for example after returning from the location picker) the
+    // description, sub-service, time and location must not reset.
+    final draft = ref.read(requestDraftProvider);
+    _desc.text = draft.description;
+    if (_subs.contains(draft.subService)) _sub = draft.subService;
+    _when = draft.scheduledAt;
+    _picked = draft.location ?? ref.read(selectedLocationProvider);
+    _desc.addListener(_saveDraft);
+  }
+
+  @override
+  void dispose() {
+    _desc.removeListener(_saveDraft);
+    _desc.dispose();
+    super.dispose();
+  }
+
+  void _saveDraft() {
+    if (!mounted) return;
+    ref.read(requestDraftProvider.notifier).state =
+        ref.read(requestDraftProvider).copyWith(
+              subService: _sub,
+              description: _desc.text.trim(),
+              location: _picked,
+              scheduledAt: _when,
+            );
+  }
+
+  Future<void> _chooseLocation() async {
+    _saveDraft();
+    // Await the picker's result instead of relying only on shared
+    // state: the exact point the user confirmed is what Continue
+    // submits, even if providers rebuild while the picker is open.
+    final picked = await context
+        .push<LocationPoint>('/location-picker?returnTo=/request/new');
+    if (!mounted) return;
+    final point = picked ?? ref.read(selectedLocationProvider);
+    if (point != null) {
+      setState(() => _picked = point);
+      _saveDraft();
+    }
+  }
+
+  Future<void> _continue(String cat, LocationPoint? loc) async {
+    if (_continuing) return;
+    if (loc == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Choose the job location to continue.')));
+      await _chooseLocation();
+      return;
+    }
+    if (_desc.text.trim().length < 5) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Describe the problem in a few words.')));
+      return;
+    }
+    _continuing = true;
+    ref.read(requestDraftProvider.notifier).state =
+        ref.read(requestDraftProvider).copyWith(
+              category: cat,
+              subService: _sub,
+              description: _desc.text.trim(),
+              location: loc,
+              scheduledAt: _when,
+            );
+    try {
+      await context.push('/request/price');
+    } finally {
+      // Back from the price step: allow Continue again. The guard
+      // only stops a double tap pushing the price step twice.
+      _continuing = false;
+    }
+  }
+
   static const _subs = [
     'General work',
     'Repair',
@@ -166,7 +253,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
   Widget build(BuildContext context) {
     final rawCat = ref.watch(selectedCategoryProvider);
     final cat = rawCat == 'All' ? 'Electrician' : rawCat;
-    final loc = ref.watch(selectedLocationProvider);
+    final loc = _picked ?? ref.watch(selectedLocationProvider);
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/requests'),
@@ -202,7 +289,10 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
                 SelectChip(
                     label: s,
                     selected: _sub == s,
-                    onTap: () => setState(() => _sub = s)),
+                    onTap: () => setState(() {
+                          _sub = s;
+                          _saveDraft();
+                        })),
             ])),
         const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
@@ -226,7 +316,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
           trailing: const Text('Change',
               style: TextStyle(
                   color: AppColors.primary, fontWeight: FontWeight.w600)),
-          onTap: () => context.push('/location-picker?returnTo=/request/new'),
+          onTap: _chooseLocation,
         ),
         ListTile(
           leading:
@@ -251,6 +341,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
             if (time == null) return;
             setState(() => _when = DateTime(
                 date.year, date.month, date.day, time.hour, time.minute));
+            _saveDraft();
           },
         ),
       ]),
@@ -258,23 +349,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
           child: PrimaryButton(
               label: 'Continue',
               trailing: Icons.arrow_forward,
-              onPressed: () {
-                if (loc == null || _desc.text.trim().length < 5) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content:
-                          Text('Add a location and describe the problem')));
-                  return;
-                }
-                ref.read(requestDraftProvider.notifier).state = ref
-                    .read(requestDraftProvider)
-                    .copyWith(
-                        category: cat,
-                        subService: _sub,
-                        description: _desc.text.trim(),
-                        location: loc,
-                        scheduledAt: _when);
-                context.push('/request/price');
-              })),
+              onPressed: () => _continue(cat, loc))),
     );
   }
 }
@@ -291,26 +366,48 @@ class _PriceState extends ConsumerState<PriceScreen> {
   bool _busy = false;
   static const min = 300, max = 800;
   Future<void> _submit() async {
+    if (_busy) return;
+    var draft = ref.read(requestDraftProvider);
+    // The location confirmed in the picker is also kept in shared
+    // state; never submit (or bounce back) without it.
+    if (draft.location == null) {
+      final loc = ref.read(selectedLocationProvider);
+      if (loc != null) {
+        draft = draft.copyWith(location: loc);
+        ref.read(requestDraftProvider.notifier).state = draft;
+      }
+    }
+    if (draft.location == null || draft.description.trim().length < 5) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:
+              Text('Add the job location and description, then send again.')));
+      final picked = await context
+          .push<LocationPoint>('/location-picker?returnTo=/request/price');
+      if (!mounted) return;
+      final point = picked ?? ref.read(selectedLocationProvider);
+      if (point != null) {
+        ref.read(requestDraftProvider.notifier).state =
+            ref.read(requestDraftProvider).copyWith(location: point);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Location saved. Tap Send request to finish.')));
+      }
+      return;
+    }
     setState(() => _busy = true);
     try {
-      final draft = ref.read(requestDraftProvider).copyWith(price: _price);
-      final id = await RequestRepository().create(draft, min);
+      final id =
+          await RequestRepository().create(draft.copyWith(price: _price), min);
       if (mounted) context.go('/request/waiting/$id');
     } catch (e) {
       logLoadError('create request', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'Could not connect to the server, so a demo request is running. '
-                'A real request will go through after setup.')));
-        final draft = ref.read(requestDraftProvider);
-        DemoStore.instance.addUserRequest(
-            category: draft.category,
-            description: draft.description,
-            price: _price,
-            areaLabel: draft.location?.areaLabel ?? '');
-        final id = DemoStore.instance.requests().first.id;
-        context.go('/request/waiting/$id');
+        // Stay on this step with everything filled in, so sending
+        // again is one tap. Nothing is posted until the server
+        // accepts the request.
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content:
+                Text('Request could not be sent. Check your connection and '
+                    'tap Send request again. ${describeLoadError(e)}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -395,12 +492,38 @@ class WaitingScreen extends StatefulWidget {
 }
 
 class _WaitingState extends State<WaitingScreen> {
+  int _refresh = 0;
+
+  /// 1-second ticker so the 15-minute expiry countdown actually
+  /// counts down. The remaining time is always computed from the
+  /// stored deadline ([_deadline], the request's expiresAt), never
+  /// decremented, so it stays correct after pauses or rebuilds.
+  Timer? _ticker;
+  DateTime _now = DateTime.now();
+  DateTime? _deadline;
+
   @override
   void initState() {
     super.initState();
     // Workers who switched Available on after posting join the
     // notified list while the customer waits here.
     RequestRepository().refreshNotifiedWorkers(widget.requestId);
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _now = DateTime.now());
+      final deadline = _deadline;
+      if (deadline != null && !_now.isBefore(deadline)) {
+        _ticker?.cancel();
+        _ticker = null;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _ticker = null;
+    super.dispose();
   }
 
   @override
@@ -410,32 +533,43 @@ class _WaitingState extends State<WaitingScreen> {
             title: const Text('Request')),
         body: SafeArea(
           child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+            key: ValueKey(_refresh),
             stream: FirebaseFirestore.instance
                 .collection('requests')
                 .doc(widget.requestId)
                 .snapshots(),
             builder: (context, snap) {
-              if (snap.hasError) logLoadError('waiting', snap.error!);
-              final isDemo = isDemoId(widget.requestId) || snap.hasError;
-              final demoReq = DemoStore.instance
-                  .requests()
-                  .where((r) => r.id == widget.requestId)
-                  .firstOrNull;
-              final m = isDemo
-                  ? <String, dynamic>{
-                      'category': demoReq?.category ?? 'Electrician',
-                      'proposedPrice': demoReq?.price ?? 500,
-                      'description': demoReq?.description ??
-                          'Ceiling fan repair and switch board check',
-                      'offerCount': demoReq?.offerCount ?? 3,
-                      'notifiedCount': 12,
-                    }
-                  : (snap.data?.data() ?? {});
+              if (snap.hasError) {
+                logLoadError('waiting', snap.error!);
+                return FriendlyEmpty(
+                  icon: Icons.cloud_off_outlined,
+                  title: 'Request could not be loaded',
+                  subtitle: 'Check your connection and load it again. '
+                      '${describeLoadError(snap.error!)}',
+                  actionLabel: 'Load again',
+                  onAction: () => setState(() => _refresh++),
+                );
+              }
+              if (!snap.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final m = snap.data!.data() ?? const <String, dynamic>{};
+              if (m.isEmpty) {
+                return FriendlyEmpty(
+                  icon: Icons.assignment_outlined,
+                  title: 'Request not found',
+                  subtitle: 'This request is no longer available. Post a new '
+                      'request and workers can send you offers.',
+                  actionLabel: 'Post a request',
+                  onAction: () => context.push('/request/new'),
+                );
+              }
               final offers = ((m['offerCount'] as num?) ?? 0).toInt();
               final notified = ((m['notifiedCount'] as num?) ?? 0).toInt();
               final exp = (m['expiresAt'] as Timestamp?)?.toDate();
-              final left =
-                  exp == null ? Duration.zero : exp.difference(DateTime.now());
+              _deadline = exp;
+              final left = exp == null ? Duration.zero : exp.difference(_now);
+              final expired = exp != null && left.isNegative;
               return Padding(
                   padding: const EdgeInsets.all(24),
                   child: Column(children: [
@@ -463,17 +597,17 @@ class _WaitingState extends State<WaitingScreen> {
                                             fontSize: 22,
                                             fontWeight: FontWeight.w700)))))),
                     const SizedBox(height: 20),
-                    if (isDemo) const DemoBadge(),
-                    const SizedBox(height: 8),
-                    const Text('Looking for workers',
-                        style: TextStyle(
+                    Text(expired ? 'Request expired' : 'Looking for workers',
+                        style: const TextStyle(
                             fontSize: 22, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     Text(
-                        notified > 0
-                            ? '$notified ${notified == 1 ? 'worker' : 'workers'} near you ${notified == 1 ? 'was' : 'were'} notified. Offers appear here live.'
-                            : isDemo
-                                ? 'Notifying workers near you…'
+                        expired
+                            ? 'No worker accepted in time. Post the '
+                                'request again and workers in this trade '
+                                'will be notified.'
+                            : notified > 0
+                                ? '$notified ${notified == 1 ? 'worker' : 'workers'} in this trade ${notified == 1 ? 'was' : 'were'} notified. Offers appear here live.'
                                 : 'No available workers for this trade yet. '
                                     'Your request stays open and workers who '
                                     'come online will be notified.',
@@ -482,11 +616,11 @@ class _WaitingState extends State<WaitingScreen> {
                     const SizedBox(height: 18),
                     Card(
                         child: ListTile(
-                            title: Text(m['category'] ?? '',
+                            title: Text('${m['category'] ?? ''}',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700)),
                             subtitle: Text(
-                                '${pkr(m['proposedPrice'] ?? 0)} • ${m['description'] ?? ''}',
+                                '${pkr((m['proposedPrice'] as num?) ?? 0)} • ${m['description'] ?? ''}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis),
                             trailing: Chip(
@@ -501,15 +635,13 @@ class _WaitingState extends State<WaitingScreen> {
                     OutlineButtonX(
                         label: 'Cancel request',
                         onPressed: () async {
-                          if (!isDemo) {
-                            try {
-                              await FirebaseFirestore.instance
-                                  .collection('requests')
-                                  .doc(widget.requestId)
-                                  .update({'status': 'cancelled'});
-                            } catch (e) {
-                              logLoadError('cancel request', e);
-                            }
+                          try {
+                            await FirebaseFirestore.instance
+                                .collection('requests')
+                                .doc(widget.requestId)
+                                .update({'status': 'cancelled'});
+                          } catch (e) {
+                            logLoadError('cancel request', e);
                           }
                           if (context.mounted) context.go('/home');
                         }),
@@ -530,87 +662,7 @@ class MyRequestsScreen extends StatefulWidget {
 class _MyRequestsScreenState extends State<MyRequestsScreen> {
   static const _tabs = ['Open', 'Offers', 'Booked', 'Done'];
   int _selectedTab = 0;
-  bool _showDemo = false;
-  int _retry = 0;
-
-  Widget _demoRequests({VoidCallback? onRetry}) => ListenableBuilder(
-        listenable: DemoStore.instance,
-        builder: (context, _) {
-          // Demo rows follow the same tabs as real ones, so a booked
-          // demo request leaves Open/Offers instead of reappearing.
-          final showRequests = _selectedTab == 0 || _selectedTab == 1;
-          final demoBookings = DemoStore.instance.bookings().where((b) =>
-              _selectedTab == 2
-                  ? const {'booked', 'on_the_way', 'in_progress'}
-                      .contains(b.status)
-                  : _selectedTab == 3
-                      ? const {'completed', 'cancelled'}.contains(b.status)
-                      : false);
-          final requests = showRequests
-              ? DemoStore.instance
-                  .requests()
-                  .where((r) => r.status == 'open')
-                  .toList()
-              : const <DemoRequest>[];
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 16),
-            children: [
-              DemoBanner(onRetry: onRetry),
-              const SizedBox(height: 8),
-              if (requests.isEmpty && demoBookings.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                      'No ${_tabs[_selectedTab].toLowerCase()} demo requests yet.',
-                      textAlign: TextAlign.center),
-                ),
-              for (final r in requests)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Card(
-                    child: ListTile(
-                      title: Row(children: [
-                        Flexible(
-                            child: Text(r.category,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700))),
-                        const Padding(
-                            padding: EdgeInsets.only(left: 6),
-                            child: DemoBadge()),
-                      ]),
-                      subtitle: Text(
-                          '${r.description}\n${pkr(r.price)} • ${r.offerCount} offers • ${r.areaLabel}'),
-                      isThreeLine: true,
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/request/${r.id}/offers'),
-                    ),
-                  ),
-                ),
-              for (final b in demoBookings)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Card(
-                    child: ListTile(
-                      title: Row(children: [
-                        Flexible(
-                            child: Text('${b.category} booking',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700))),
-                        const Padding(
-                            padding: EdgeInsets.only(left: 6),
-                            child: DemoBadge()),
-                      ]),
-                      subtitle: Text(
-                          '${b.workerName} • ${statusLabel(b.status)} • ${pkr(b.price)}'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/booking/${b.id}'),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      );
+  int _refresh = 0;
 
   bool _matchesTab(Map<String, dynamic> request) {
     final status = (request['status'] as String? ?? 'open').toLowerCase();
@@ -660,172 +712,126 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
             ),
           ),
           Expanded(
-            child: _showDemo
-                ? _demoRequests(
-                    onRetry: () => setState(() {
-                          _showDemo = false;
-                          _retry++;
-                        }))
-                : uid == null
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text('Sign in to view your requests.'),
-                            const SizedBox(height: 12),
-                            OutlinedButton(
-                              onPressed: () => context.go('/login'),
-                              child: const Text('Sign in'),
-                            ),
-                          ],
-                        ),
-                      )
-                    : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                        key: ValueKey(_retry),
-                        stream: FirebaseFirestore.instance
-                            .collection('requests')
-                            .where('customerId', isEqualTo: uid)
-                            .snapshots(),
-                        builder: (context, snapshot) {
-                          if (snapshot.hasError) {
-                            logLoadError('my requests', snapshot.error!);
-                            return _demoRequests(
-                                onRetry: () => setState(() => _retry++));
+            child: uid == null
+                ? FriendlyEmpty(
+                    icon: Icons.lock_outline,
+                    title: 'Sign in to view your requests',
+                    subtitle: 'Your requests, offers and bookings appear here '
+                        'after you sign in.',
+                    actionLabel: 'Sign in',
+                    onAction: () => context.go('/login'),
+                  )
+                : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    key: ValueKey(_refresh),
+                    stream: FirebaseFirestore.instance
+                        .collection('requests')
+                        .where('customerId', isEqualTo: uid)
+                        .snapshots(),
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        logLoadError('my requests', snapshot.error!);
+                        return FriendlyEmpty(
+                          icon: Icons.cloud_off_outlined,
+                          title: 'Requests could not be loaded',
+                          subtitle:
+                              'Check your connection and load them again. '
+                              '${describeLoadError(snapshot.error!)}',
+                          actionLabel: 'Load again',
+                          onAction: () => setState(() => _refresh++),
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final requests = snapshot.data!.docs
+                          .where((doc) => _matchesTab(doc.data()))
+                          .toList()
+                        ..sort((a, b) {
+                          DateTime createdAt(
+                            QueryDocumentSnapshot<Map<String, dynamic>> doc,
+                          ) {
+                            final value = doc.data()['createdAt'];
+                            return value is Timestamp
+                                ? value.toDate()
+                                : DateTime.fromMillisecondsSinceEpoch(0);
                           }
-                          if (!snapshot.hasData) {
-                            return const Center(
-                                child: CircularProgressIndicator());
-                          }
 
-                          final requests = snapshot.data!.docs
-                              .where((doc) => _matchesTab(doc.data()))
-                              .toList()
-                            ..sort((a, b) {
-                              DateTime createdAt(
-                                QueryDocumentSnapshot<Map<String, dynamic>> doc,
-                              ) {
-                                final value = doc.data()['createdAt'];
-                                return value is Timestamp
-                                    ? value.toDate()
-                                    : DateTime.fromMillisecondsSinceEpoch(0);
-                              }
-
-                              return createdAt(b).compareTo(createdAt(a));
-                            });
-
-                          if (requests.isEmpty) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.inbox_outlined,
-                                      size: 52,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      'No ${_tabs[_selectedTab].toLowerCase()} requests yet.',
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    ),
-                                    if (_selectedTab == 0) ...[
-                                      const SizedBox(height: 12),
-                                      OutlinedButton.icon(
-                                        onPressed: () =>
-                                            context.push('/request/new'),
-                                        icon: const Icon(Icons.add),
-                                        label: const Text('Create a request'),
-                                      ),
-                                    ],
-                                    const SizedBox(height: 10),
-                                    OutlinedButton.icon(
-                                      onPressed: () =>
-                                          setState(() => _showDemo = true),
-                                      icon:
-                                          const Icon(Icons.play_circle_outline),
-                                      label: const Text('View demo requests'),
-                                    ),
+                          return createdAt(b).compareTo(createdAt(a));
+                        });
+                      if (requests.isEmpty) {
+                        return FriendlyEmpty(
+                          icon: Icons.inbox_outlined,
+                          title:
+                              'No ${_tabs[_selectedTab].toLowerCase()} requests yet',
+                          subtitle: _selectedTab == 0
+                              ? 'Post a request and workers in that trade '
+                                  'can send you offers.'
+                              : 'Requests will appear here as they move '
+                                  'through this stage.',
+                          actionLabel:
+                              _selectedTab == 0 ? 'Create a request' : null,
+                          onAction: _selectedTab == 0
+                              ? () => context.push('/request/new')
+                              : null,
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: requests.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final doc = requests[index];
+                          final request = doc.data();
+                          final category = request['category'] as String? ??
+                              request['subService'] as String? ??
+                              'Service request';
+                          final description =
+                              request['description'] as String? ?? '';
+                          final price =
+                              (request['proposedPrice'] as num?)?.toInt() ?? 0;
+                          final offers =
+                              (request['offerCount'] as num?)?.toInt() ?? 0;
+                          final bookingId = request['bookingId'] as String?;
+                          return Card(
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 8),
+                              title: Text(category,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700)),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (description.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(description,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis),
                                   ],
-                                ),
-                              ),
-                            );
-                          }
-
-                          return ListView.separated(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: requests.length,
-                            separatorBuilder: (_, __) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (context, index) {
-                              final doc = requests[index];
-                              final request = doc.data();
-                              final category = request['category'] as String? ??
-                                  request['subService'] as String? ??
-                                  'Service request';
-                              final description =
-                                  request['description'] as String? ?? '';
-                              final price =
-                                  (request['proposedPrice'] as num?)?.toInt() ??
-                                      0;
-                              final offers =
-                                  (request['offerCount'] as num?)?.toInt() ?? 0;
-                              final bookingId = request['bookingId'] as String?;
-
-                              return Card(
-                                child: ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 8,
-                                  ),
-                                  title: Text(
-                                    category,
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
                                     style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                        color: AppColors.textSecondary),
                                   ),
-                                  subtitle: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (description.isNotEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          description,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
-                                        style: const TextStyle(
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () {
-                                    if (bookingId != null) {
-                                      context.push('/booking/$bookingId');
-                                    } else if (offers > 0) {
-                                      context.push('/request/${doc.id}/offers');
-                                    } else {
-                                      context
-                                          .push('/request/waiting/${doc.id}');
-                                    }
-                                  },
-                                ),
-                              );
-                            },
+                                ],
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () {
+                                if (bookingId != null) {
+                                  context.push('/booking/$bookingId');
+                                } else if (offers > 0) {
+                                  context.push('/request/${doc.id}/offers');
+                                } else {
+                                  context.push('/request/waiting/${doc.id}');
+                                }
+                              },
+                            ),
                           );
                         },
-                      ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
