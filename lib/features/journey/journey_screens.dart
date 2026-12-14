@@ -37,51 +37,116 @@ Widget _workerHeader({
   String? photoData,
   String? photoUrl,
 }) =>
-    Row(children: [
-      PhotoAvatar(
-          name: name,
-          photoData: photoData,
-          photoUrl: photoUrl,
-          radius: 32,
-          backgroundColor: AppColors.tint,
-          foregroundColor: AppColors.primaryPressed),
-      const SizedBox(width: 14),
-      Expanded(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Flexible(
-              child: Text(name,
-                  style: const TextStyle(
-                      fontSize: 19, fontWeight: FontWeight.w700))),
-          if (verified)
-            const Padding(
-                padding: EdgeInsets.only(left: 4),
-                child:
-                    Icon(Icons.verified, size: 18, color: AppColors.primary)),
-          if (isDemo)
-            const Padding(
-                padding: EdgeInsets.only(left: 6), child: DemoBadge()),
-        ]),
-        Text('$service • $area',
-            style: const TextStyle(color: AppColors.textSecondary)),
-        const SizedBox(height: 4),
-        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Icon(Icons.star, size: 16, color: AppColors.accent),
-          const SizedBox(width: 3),
-          Text(rating.toStringAsFixed(1),
-              style: const TextStyle(fontWeight: FontWeight.w700)),
-          Text('  ($reviews reviews)',
-              style: const TextStyle(color: AppColors.textSecondary)),
-          const SizedBox(width: 8),
-          Text(available ? 'Available now' : 'Busy',
-              style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color:
-                      available ? AppColors.primary : AppColors.textSecondary)),
-        ]),
-      ])),
-    ]);
+    Card(
+      elevation: 0.5,
+      shadowColor: const Color(0x12000000),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AppColors.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+              PhotoAvatar(
+                  name: name,
+                  photoData: photoData,
+                  photoUrl: photoUrl,
+                  radius: 31,
+                  backgroundColor: AppColors.tint,
+                  foregroundColor: AppColors.primaryPressed),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Flexible(
+                          child: Text(name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 18, fontWeight: FontWeight.w800))),
+                      if (verified)
+                        const Padding(
+                            padding: EdgeInsets.only(left: 4),
+                            child: Icon(Icons.verified,
+                                size: 18, color: AppColors.primary)),
+                      if (isDemo)
+                        const Padding(
+                            padding: EdgeInsets.only(left: 6),
+                            child: DemoBadge()),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text('$service • $area',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: AppColors.textSecondary, fontSize: 13)),
+                  ],
+                ),
+              ),
+            ]),
+            const SizedBox(height: 14),
+            const Divider(height: 1),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF5E5),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.star, size: 15, color: AppColors.accent),
+                    const SizedBox(width: 4),
+                    Text(rating.toStringAsFixed(1),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 12.5)),
+                    const SizedBox(width: 5),
+                    Text('$reviews reviews',
+                        style: const TextStyle(
+                            color: AppColors.textSecondary, fontSize: 11.5)),
+                  ]),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: available ? AppColors.tint : const Color(0xFFF3F4F6),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(
+                      available ? Icons.check_circle : Icons.schedule,
+                      size: 14,
+                      color: available
+                          ? AppColors.primary
+                          : AppColors.textSecondary,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(available ? 'Available now' : 'Busy',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 11.5,
+                            color: available
+                                ? AppColors.primaryPressed
+                                : AppColors.textSecondary)),
+                  ]),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
 
 /// SCR-037/038/039/040 Worker profile, portfolio, reviews, services.
 class WorkerProfileScreen extends ConsumerWidget {
