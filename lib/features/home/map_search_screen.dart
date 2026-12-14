@@ -430,14 +430,14 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                     filled: true,
                     fillColor: Colors.white,
                     contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(28),
+                    border: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(28)),
                         borderSide: BorderSide.none),
-                    enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(28),
+                    enabledBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(28)),
                         borderSide: BorderSide.none),
-                    focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(28),
+                    focusedBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(28)),
                         borderSide:
                             BorderSide(color: AppColors.primary, width: 1.6)),
                   ),
@@ -688,10 +688,24 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                   ),
                   if (usingDemo) const DemoBadge(),
                   const SizedBox(width: 6),
-                  Text('${workers.length}',
-                      style: const TextStyle(
-                          color: AppColors.textSecondary,
-                          fontWeight: FontWeight.w700)),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.tint,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.people_outline,
+                          size: 15, color: AppColors.primary),
+                      const SizedBox(width: 5),
+                      Text('${workers.length}',
+                          style: const TextStyle(
+                              color: AppColors.primaryPressed,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800)),
+                    ]),
+                  ),
                 ]),
                 const SizedBox(height: 10),
                 if (loading)

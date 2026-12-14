@@ -89,6 +89,7 @@ void main() {
       await tester.pump();
       expect(find.textContaining('Rs. 500'), findsWidgets);
       expect(find.textContaining('Nearby workers'), findsOneWidget);
+      expect(find.byIcon(Icons.people_outline), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
