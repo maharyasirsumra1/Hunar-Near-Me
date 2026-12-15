@@ -69,7 +69,7 @@ test('health reports configured:false and send returns 503 when env is missing',
     assert.equal(health.json.ok, true);
     assert.equal(health.json.configured, false);
 
-    const send = await ctx.post('/send-email-otp', { email: 'user@example.com' });
+    const send = await ctx.post('/send-email-otp', { email: 'user@gmail.com' });
     assert.equal(send.status, 503);
     assert.equal(send.json.ok, false);
     assert.equal(send.json.error, 'not_configured');
@@ -92,7 +92,7 @@ test('health reports configured:true when a sender is available', async () => {
 test('send stores only the SHA-256 hash (salted with email), never the plaintext', async () => {
   const ctx = await startTestServer({ codes: ['123456'] });
   try {
-    const send = await ctx.post('/send-email-otp', { email: '  User@Example.com ' });
+    const send = await ctx.post('/send-email-otp', { email: '  User@Gmail.com ' });
     assert.equal(send.status, 200);
     assert.equal(send.json.ok, true);
     assert.equal(send.json.expiresInSeconds, 300);
@@ -101,17 +101,17 @@ test('send stores only the SHA-256 hash (salted with email), never the plaintext
     assert.ok(!JSON.stringify(send.json).includes('123456'));
 
     assert.equal(ctx.sent.length, 1);
-    assert.equal(ctx.sent[0].to, 'user@example.com'); // normalised
+    assert.equal(ctx.sent[0].to, 'user@gmail.com'); // normalised
     assert.equal(ctx.sent[0].code, '123456');
 
-    const entry = ctx.server.otpStore.getEntry('user@example.com');
+    const entry = ctx.server.otpStore.getEntry('user@gmail.com');
     assert.ok(entry, 'entry stored');
     const expected = crypto
       .createHash('sha256')
-      .update('user@example.com:123456', 'utf8')
+      .update('user@gmail.com:123456', 'utf8')
       .digest('hex');
     assert.equal(entry.hash, expected);
-    assert.equal(entry.hash, hashOtp('user@example.com', '123456'));
+    assert.equal(entry.hash, hashOtp('user@gmail.com', '123456'));
     assert.ok(!JSON.stringify(entry).includes('123456'), 'no plaintext in store');
   } finally {
     await ctx.close();
@@ -121,15 +121,15 @@ test('send stores only the SHA-256 hash (salted with email), never the plaintext
 test('verify succeeds once and consumes the code', async () => {
   const ctx = await startTestServer({ codes: ['654321'] });
   try {
-    await ctx.post('/send-email-otp', { email: 'a@example.com' });
+    await ctx.post('/send-email-otp', { email: 'a@gmail.com' });
 
-    const ok = await ctx.post('/verify-email-otp', { email: 'a@example.com', code: '654321' });
+    const ok = await ctx.post('/verify-email-otp', { email: 'a@gmail.com', code: '654321' });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.ok, true);
     assert.equal(ok.json.verified, true);
 
     const replay = await ctx.post('/verify-email-otp', {
-      email: 'a@example.com',
+      email: 'a@gmail.com',
       code: '654321',
     });
     assert.equal(replay.status, 400);
@@ -142,14 +142,14 @@ test('verify succeeds once and consumes the code', async () => {
 test('wrong code is rejected with attemptsRemaining, correct code still works', async () => {
   const ctx = await startTestServer({ codes: ['111111'] });
   try {
-    await ctx.post('/send-email-otp', { email: 'b@example.com' });
+    await ctx.post('/send-email-otp', { email: 'b@gmail.com' });
 
-    const wrong = await ctx.post('/verify-email-otp', { email: 'b@example.com', code: '999999' });
+    const wrong = await ctx.post('/verify-email-otp', { email: 'b@gmail.com', code: '999999' });
     assert.equal(wrong.status, 401);
     assert.equal(wrong.json.error, 'invalid_code');
     assert.equal(wrong.json.attemptsRemaining, 4);
 
-    const ok = await ctx.post('/verify-email-otp', { email: 'b@example.com', code: '111111' });
+    const ok = await ctx.post('/verify-email-otp', { email: 'b@gmail.com', code: '111111' });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.verified, true);
   } finally {
@@ -160,10 +160,10 @@ test('wrong code is rejected with attemptsRemaining, correct code still works', 
 test('code expires after 5 minutes', async () => {
   const ctx = await startTestServer({ codes: ['222222'] });
   try {
-    await ctx.post('/send-email-otp', { email: 'c@example.com' });
+    await ctx.post('/send-email-otp', { email: 'c@gmail.com' });
     ctx.advance(5 * 60 * 1000 + 1000);
 
-    const res = await ctx.post('/verify-email-otp', { email: 'c@example.com', code: '222222' });
+    const res = await ctx.post('/verify-email-otp', { email: 'c@gmail.com', code: '222222' });
     assert.equal(res.status, 410);
     assert.equal(res.json.error, 'code_expired');
   } finally {
@@ -174,18 +174,18 @@ test('code expires after 5 minutes', async () => {
 test('5 wrong attempts lock the code, even for the correct code', async () => {
   const ctx = await startTestServer({ codes: ['333333'] });
   try {
-    await ctx.post('/send-email-otp', { email: 'd@example.com' });
+    await ctx.post('/send-email-otp', { email: 'd@gmail.com' });
 
     for (let i = 1; i <= 4; i++) {
       const wrong = await ctx.post('/verify-email-otp', {
-        email: 'd@example.com',
+        email: 'd@gmail.com',
         code: '000000',
       });
       assert.equal(wrong.status, 401, `attempt ${i}`);
       assert.equal(wrong.json.attemptsRemaining, 5 - i);
     }
     const fifth = await ctx.post('/verify-email-otp', {
-      email: 'd@example.com',
+      email: 'd@gmail.com',
       code: '000000',
     });
     assert.equal(fifth.status, 429);
@@ -193,7 +193,7 @@ test('5 wrong attempts lock the code, even for the correct code', async () => {
     assert.equal(fifth.json.attemptsRemaining, 0);
 
     const correct = await ctx.post('/verify-email-otp', {
-      email: 'd@example.com',
+      email: 'd@gmail.com',
       code: '333333',
     });
     assert.equal(correct.status, 429);
@@ -206,10 +206,10 @@ test('5 wrong attempts lock the code, even for the correct code', async () => {
 test('resend cooldown: 60s per email, then a new code replaces the old one', async () => {
   const ctx = await startTestServer({ codes: ['444444', '555555'] });
   try {
-    const first = await ctx.post('/send-email-otp', { email: 'e@example.com' });
+    const first = await ctx.post('/send-email-otp', { email: 'e@gmail.com' });
     assert.equal(first.status, 200);
 
-    const tooSoon = await ctx.post('/send-email-otp', { email: 'e@example.com' });
+    const tooSoon = await ctx.post('/send-email-otp', { email: 'e@gmail.com' });
     assert.equal(tooSoon.status, 429);
     assert.equal(tooSoon.json.error, 'resend_cooldown');
     assert.ok(tooSoon.json.retryAfterSeconds > 0);
@@ -217,19 +217,19 @@ test('resend cooldown: 60s per email, then a new code replaces the old one', asy
     assert.equal(ctx.sent.length, 1, 'no second email during cooldown');
 
     ctx.advance(61 * 1000);
-    const second = await ctx.post('/send-email-otp', { email: 'e@example.com' });
+    const second = await ctx.post('/send-email-otp', { email: 'e@gmail.com' });
     assert.equal(second.status, 200);
     assert.equal(ctx.sent.length, 2);
     assert.equal(ctx.sent[1].code, '555555');
 
     const oldCode = await ctx.post('/verify-email-otp', {
-      email: 'e@example.com',
+      email: 'e@gmail.com',
       code: '444444',
     });
     assert.equal(oldCode.status, 401);
 
     const newCode = await ctx.post('/verify-email-otp', {
-      email: 'e@example.com',
+      email: 'e@gmail.com',
       code: '555555',
     });
     assert.equal(newCode.status, 200);
@@ -242,17 +242,17 @@ test('per-email rate limit: max 5 sends per hour', async () => {
   const ctx = await startTestServer({ codes: ['100000'] });
   try {
     for (let i = 0; i < 5; i++) {
-      const res = await ctx.post('/send-email-otp', { email: 'f@example.com' });
+      const res = await ctx.post('/send-email-otp', { email: 'f@gmail.com' });
       assert.equal(res.status, 200, `send ${i + 1}`);
       ctx.advance(61 * 1000); // step past the cooldown, stay inside the hour
     }
-    const sixth = await ctx.post('/send-email-otp', { email: 'f@example.com' });
+    const sixth = await ctx.post('/send-email-otp', { email: 'f@gmail.com' });
     assert.equal(sixth.status, 429);
     assert.equal(sixth.json.error, 'rate_limited_email');
     assert.ok(sixth.json.retryAfterSeconds > 0);
 
     // A different email from the same IP is unaffected by this limit.
-    const other = await ctx.post('/send-email-otp', { email: 'other@example.com' });
+    const other = await ctx.post('/send-email-otp', { email: 'other@gmail.com' });
     assert.equal(other.status, 200);
   } finally {
     await ctx.close();
@@ -266,14 +266,14 @@ test('per-IP rate limit: max 20 sends per hour across emails', async () => {
     for (let i = 0; i < 20; i++) {
       const res = await ctx.post(
         '/send-email-otp',
-        { email: `user${i}@example.com` },
+        { email: `user${i}@gmail.com` },
         headers
       );
       assert.equal(res.status, 200, `send ${i + 1}`);
     }
     const twentyFirst = await ctx.post(
       '/send-email-otp',
-      { email: 'user20@example.com' },
+      { email: 'user20@gmail.com' },
       headers
     );
     assert.equal(twentyFirst.status, 429);
@@ -282,7 +282,7 @@ test('per-IP rate limit: max 20 sends per hour across emails', async () => {
     // A different IP is unaffected.
     const otherIp = await ctx.post(
       '/send-email-otp',
-      { email: 'user20@example.com' },
+      { email: 'user20@gmail.com' },
       { 'X-Forwarded-For': '203.0.113.8' }
     );
     assert.equal(otherIp.status, 200);
@@ -294,7 +294,7 @@ test('per-IP rate limit: max 20 sends per hour across emails', async () => {
 test('invalid email and invalid code format are rejected', async () => {
   const ctx = await startTestServer();
   try {
-    for (const email of ['', 'not-an-email', 'a@b', 'a b@example.com', 42, undefined]) {
+    for (const email of ['', 'not-an-email', 'a@b', 'a b@gmail.com', 42, undefined]) {
       const res = await ctx.post('/send-email-otp', { email });
       assert.equal(res.status, 400, JSON.stringify(email));
       assert.equal(res.json.error, 'invalid_email');
@@ -309,7 +309,7 @@ test('invalid email and invalid code format are rejected', async () => {
     assert.equal(badVerifyEmail.json.error, 'invalid_email');
 
     for (const code of ['', '12345', '1234567', 'abcdef', 123456]) {
-      const res = await ctx.post('/verify-email-otp', { email: 'g@example.com', code });
+      const res = await ctx.post('/verify-email-otp', { email: 'g@gmail.com', code });
       assert.equal(res.status, 400, JSON.stringify(code));
       assert.equal(res.json.error, 'invalid_code_format');
     }
@@ -328,13 +328,13 @@ test('email provider failure returns 502 and leaves no verifiable code', async (
     },
   });
   try {
-    const send = await ctx.post('/send-email-otp', { email: 'h@example.com' });
+    const send = await ctx.post('/send-email-otp', { email: 'h@gmail.com' });
     assert.equal(send.status, 502);
     assert.equal(send.json.error, 'email_send_failed');
     assert.ok(!JSON.stringify(send.json).includes('777777'));
 
     const verify = await ctx.post('/verify-email-otp', {
-      email: 'h@example.com',
+      email: 'h@gmail.com',
       code: '777777',
     });
     assert.equal(verify.status, 400);
@@ -359,7 +359,7 @@ test('CORS preflight and headers allow app calls from any origin', async () => {
     assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
     assert.match(preflight.headers.get('access-control-allow-methods'), /POST/);
 
-    const send = await ctx.post('/send-email-otp', { email: 'i@example.com' });
+    const send = await ctx.post('/send-email-otp', { email: 'i@gmail.com' });
     assert.equal(send.headers.get('access-control-allow-origin'), '*');
   } finally {
     await ctx.close();
@@ -385,7 +385,7 @@ test('Brevo sender posts to the Brevo API with api-key header and branded email'
   const calls = [];
   const sender = createBrevoSender({
     apiKey: 'test-key-not-real',
-    senderEmail: 'no-reply@example.com',
+    senderEmail: 'no-reply@gmail.com',
     senderName: 'Hunar Near Me',
     fetchImpl: async (url, init) => {
       calls.push({ url, init });
@@ -393,7 +393,7 @@ test('Brevo sender posts to the Brevo API with api-key header and branded email'
     },
   });
 
-  await sender({ to: 'user@example.com', code: '888888' });
+  await sender({ to: 'user@gmail.com', code: '888888' });
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.brevo.com/v3/smtp/email');
@@ -401,8 +401,8 @@ test('Brevo sender posts to the Brevo API with api-key header and branded email'
   assert.equal(calls[0].init.headers['api-key'], 'test-key-not-real');
 
   const body = JSON.parse(calls[0].init.body);
-  assert.deepEqual(body.sender, { name: 'Hunar Near Me', email: 'no-reply@example.com' });
-  assert.deepEqual(body.to, [{ email: 'user@example.com' }]);
+  assert.deepEqual(body.sender, { name: 'Hunar Near Me', email: 'no-reply@gmail.com' });
+  assert.deepEqual(body.to, [{ email: 'user@gmail.com' }]);
   assert.match(body.subject, /888888/);
   assert.match(body.htmlContent, /888888/);
   assert.match(body.htmlContent, /5 minutes/);
@@ -413,13 +413,13 @@ test('Brevo sender posts to the Brevo API with api-key header and branded email'
 test('Brevo sender throws on provider rejection without leaking the key', async () => {
   const sender = createBrevoSender({
     apiKey: 'test-key-not-real',
-    senderEmail: 'no-reply@example.com',
+    senderEmail: 'no-reply@gmail.com',
     senderName: 'Hunar Near Me',
     fetchImpl: async () => ({ ok: false, status: 401 }),
   });
 
   await assert.rejects(
-    () => sender({ to: 'user@example.com', code: '888888' }),
+    () => sender({ to: 'user@gmail.com', code: '888888' }),
     (err) => {
       assert.equal(err.code, 'email_provider_rejected');
       assert.equal(err.status, 401);

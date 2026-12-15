@@ -1,3 +1,4 @@
+import '../../core/validation.dart';
 import 'dart:async';
 import '../../core/branding.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -495,9 +496,7 @@ class _SignupState extends State<SignupScreen> {
                           controller: _name,
                           hint: 'Enter your full name',
                           icon: Icons.person_outline,
-                          validator: (v) => (v ?? '').trim().length < 3
-                              ? 'Enter your full name'
-                              : null),
+                          validator: (v) => Validate.nameError(v)),
                       const SizedBox(height: 12),
                       if (_byEmail) ...[
                         const Text('Email',
@@ -506,12 +505,10 @@ class _SignupState extends State<SignupScreen> {
                         const SizedBox(height: 6),
                         AppField(
                             controller: _email,
-                            hint: 'you@example.com',
+                            hint: 'name@gmail.com',
                             icon: Icons.email_outlined,
                             keyboard: TextInputType.emailAddress,
-                            validator: (v) => Emails.isValid(v ?? '')
-                                ? null
-                                : 'Enter a valid e-mail address'),
+                            validator: Emails.errorFor),
                         const SizedBox(height: 12),
                         Text(_worker ? 'Mobile Number' : 'Mobile Number (optional)',
                             style: const TextStyle(
@@ -545,7 +542,7 @@ class _SignupState extends State<SignupScreen> {
                         const SizedBox(height: 6),
                         AppField(
                             controller: _email,
-                            hint: 'you@example.com',
+                            hint: 'name@gmail.com',
                             icon: Icons.email_outlined,
                             keyboard: TextInputType.emailAddress,
                             validator: Emails.optionalValidator),
@@ -568,11 +565,7 @@ class _SignupState extends State<SignupScreen> {
                           hint: 'Create a password',
                           icon: Icons.lock_outline,
                           password: true,
-                          validator: (v) => RegExp(
-                                      r'^(?=.*[A-Za-z])(?=.*\d).{8,}$')
-                                  .hasMatch(v ?? '')
-                              ? null
-                              : 'At least 8 characters, one letter and one number'),
+                          validator: Validate.passwordError),
                       ValueListenableBuilder<TextEditingValue>(
                           valueListenable: _pass,
                           builder: (_, v, __) {
@@ -994,7 +987,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
             if (_byEmail)
               AppField(
                   controller: _id,
-                  hint: 'you@example.com',
+                  hint: 'name@gmail.com',
                   icon: Icons.email_outlined,
                   keyboard: TextInputType.emailAddress)
             else
@@ -1247,7 +1240,7 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
               const SizedBox(height: 6),
               AppField(
                   controller: _email,
-                  hint: 'you@example.com',
+                  hint: 'name@gmail.com',
                   icon: Icons.email_outlined,
                   keyboard: TextInputType.emailAddress),
               const SizedBox(height: 14),

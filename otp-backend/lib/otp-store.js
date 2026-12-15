@@ -18,12 +18,17 @@ function hashOtp(email, code) {
   return crypto.createHash('sha256').update(`${email}:${code}`, 'utf8').digest('hex');
 }
 
-function isValidEmail(email) {
+const BLOCKED_DOMAINS = new Set(['example.com','example.org','example.net','test.com','test.org','testing.com','fake.com','dummy.com','sample.com','invalid.com','mailinator.com','guerrillamail.com','10minutemail.com','tempmail.com','temp-mail.org','throwaway.email','yopmail.com','getnada.com','trashmail.com','dispostable.com','maildrop.cc','fakeinbox.com','mohmal.com','emailondeck.com','mintemail.com','mytemp.email','tempinbox.com','burnermail.io','inboxkitten.com']);
+function isValidEmail(rawEmail) {
+  const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : rawEmail;
   return (
     typeof email === 'string' &&
     email.length >= 3 &&
     email.length <= 254 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)
+    /^[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(email) &&
+    !email.includes('..') &&
+    !BLOCKED_DOMAINS.has(email.split('@').pop()) &&
+    !/\.(test|invalid|example|local)$/.test(email)
   );
 }
 

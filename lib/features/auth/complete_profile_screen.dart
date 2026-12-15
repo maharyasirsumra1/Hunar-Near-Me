@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
+import '../../core/validation.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
 import 'auth_repository.dart';
@@ -111,9 +112,7 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
                       controller: _name,
                       hint: 'Enter your full name',
                       icon: Icons.person_outline,
-                      validator: (v) => (v ?? '').trim().length < 3
-                          ? 'Enter your full name'
-                          : null),
+                      validator: (v) => Validate.nameError(v)),
                   const SizedBox(height: 16),
                   const Text('I am joining as',
                       style:

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/validation.dart';
 import 'phone_auth.dart';
 import 'profile_sync.dart';
 
@@ -22,9 +23,6 @@ import 'profile_sync.dart';
 class Emails {
   static const syntheticDomain = 'users.hunarnearme.app';
 
-  static final RegExp _valid =
-      RegExp(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$');
-
   static String normalize(String input) => input.trim().toLowerCase();
 
   static bool isSynthetic(String? email) =>
@@ -32,18 +30,23 @@ class Emails {
 
   /// Format check for a user-typed address. The synthetic domain is
   /// reserved for internal login identifiers, never a real mailbox.
-  static bool isValid(String input) {
-    final e = normalize(input);
-    return _valid.hasMatch(e) && !isSynthetic(e);
+  static bool isValid(String input) =>
+      Validate.isEmail(input) && !isSynthetic(input);
+
+  /// Specific error message for the field, or null when acceptable.
+  static String? errorFor(String? value) {
+    if (isSynthetic(value)) {
+      return 'Use your real e-mail address.';
+    }
+    return Validate.emailError(value);
   }
 
   /// Validator for the optional registration field: empty is fine.
   static String? optionalValidator(String? value) {
     final v = (value ?? '').trim();
     if (v.isEmpty) return null;
-    return isValid(v)
-        ? null
-        : 'Enter a valid e-mail address, or leave it empty.';
+    final err = errorFor(v);
+    return err == null ? null : '$err Or leave it empty.';
   }
 
   /// Masked form for display, e.g. mu•••@gmail.com.
