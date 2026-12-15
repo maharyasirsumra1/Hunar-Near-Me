@@ -843,7 +843,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               children: [
                 TileLayer(
                   urlTemplate:
-                      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   subdomains: const ['a', 'b', 'c', 'd'],
                   userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
                 ),
@@ -856,7 +856,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                           color: AppColors.danger, size: 40)),
                 ]),
                 const RichAttributionWidget(attributions: [
-                  TextSourceAttribution('© OpenStreetMap contributors © CARTO')
+                  TextSourceAttribution('© OpenStreetMap contributors')
                 ]),
               ],
             ),
@@ -1214,7 +1214,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                             backgroundColor: Colors.black),
                         body: Center(
                             child: InteractiveViewer(
-                                child: Image.network(m.mediaUrl!))),
+                                child: Image.network(m.mediaUrl!, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white, size: 48)))),
                       ))),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),

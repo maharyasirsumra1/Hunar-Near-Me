@@ -41,12 +41,10 @@ class MapSearchScreen extends ConsumerStatefulWidget {
   ConsumerState<MapSearchScreen> createState() => _MapSearchState();
 }
 
-/// Pale Google-Maps-like basemap without an API key: CARTO Voyager raster
-/// tiles (OpenStreetMap data). Attribution "© OpenStreetMap contributors
-/// © CARTO" is shown on the map, per CARTO basemap terms; satellite layer
+/// Pale Google-Maps-like basemap without an API key: OpenStreetMap tiles, same as location picker; satellite layer
 /// is Esri World Imagery with its own attribution.
 const _osmTiles =
-    'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+    'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const _esriTiles =
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const _defaultCentre = LatLng(31.4697, 74.2728); // Johar Town, Lahore
@@ -662,7 +660,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
             child: Text(
                 _satellite
                     ? 'Imagery © Esri, Maxar, Earthstar Geographics'
-                    : '© OpenStreetMap contributors © CARTO',
+                    : '© OpenStreetMap contributors',
                 style: const TextStyle(
                     fontSize: 10, color: AppColors.textSecondary)),
           ),

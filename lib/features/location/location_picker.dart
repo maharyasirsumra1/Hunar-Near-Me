@@ -321,7 +321,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                     if (widget.showTiles)
                       TileLayer(
                         // Pale Google-Maps-like basemap, no API key:
-                        // CARTO Voyager (OSM data), attribution below.
+                        // OpenStreetMap, same tiles on every map screen.
                         urlTemplate:
                             'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                         userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
