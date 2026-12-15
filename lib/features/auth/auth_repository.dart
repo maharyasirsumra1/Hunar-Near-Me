@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/data/journey_logic.dart';
+import '../../core/data/notifications.dart';
 import '../../core/models/models.dart';
 import 'email_verification.dart';
 import '../profile/local_profile.dart';
@@ -526,6 +527,7 @@ class AuthRepository {
 
   Future<void> logout() async {
     _clear();
+    await NotificationService.instance.removeMyToken();
     await LocalProfile.instance.resetForSignOut();
     await _emailService.signOut();
   }

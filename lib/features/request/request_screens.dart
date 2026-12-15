@@ -86,7 +86,7 @@ class RequestRepository {
     await sendNotifications(
       notified,
       type: 'new_request',
-      title: 'New ${d.category} request near you',
+      title: 'New booking request',
       body: '${d.description} • ${pkr(d.price)}',
       requestId: ref.id,
     );
@@ -129,7 +129,7 @@ class RequestRepository {
       await sendNotifications(
         added,
         type: 'new_request',
-        title: 'New ${draft.category} request near you',
+        title: 'New booking request',
         body:
             '${r['description'] ?? ''} • ${pkr((r['proposedPrice'] as num?) ?? 0)}',
         requestId: requestId,

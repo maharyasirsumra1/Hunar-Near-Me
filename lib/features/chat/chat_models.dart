@@ -48,6 +48,7 @@ Map<String, dynamic> chatDocShape({
     'lastSenderId': '',
     'unreadCounts': {me: 0, otherUid: 0},
     'typing': <String, dynamic>{},
+    'presence': <String, dynamic>{},
     'pinnedBy': <String>[],
     'mutedBy': <String>[],
     'archivedBy': <String>[],
@@ -72,6 +73,8 @@ const chatMessageTypes = [
 Map<String, dynamic> messageDocShape({
   required String senderId,
   required String type,
+  String chatId = '',
+  String receiverId = '',
   String text = '',
   String? mediaUrl,
   String? mediaPath,
@@ -91,6 +94,13 @@ Map<String, dynamic> messageDocShape({
   assert(chatMessageTypes.contains(type), 'unknown chat message type $type');
   return {
     'senderId': senderId,
+    'chatId': chatId,
+    'receiverId': receiverId,
+    'status': 'sent',
+    'isEdited': false,
+    'isDeletedForEveryone': false,
+    if (type == 'voice' && mediaUrl != null) 'audioUrl': mediaUrl,
+    if (durationMs != null) 'duration': (durationMs / 1000).ceil(),
     'type': type,
     'text': text.length > 4000 ? text.substring(0, 4000) : text,
     if (mediaUrl != null) 'mediaUrl': mediaUrl,
@@ -135,9 +145,9 @@ TickState tickStateFor({
 bool canDeleteForEveryone(DateTime sentAt, DateTime now) =>
     now.difference(sentAt) <= const Duration(minutes: 60);
 
-/// Edit window: 5 minutes (FR-CHAT-13).
+/// Edit window: 15 minutes.
 bool canEditMessage(DateTime sentAt, DateTime now) =>
-    now.difference(sentAt) <= const Duration(minutes: 5);
+    now.difference(sentAt) <= const Duration(minutes: 15);
 
 /// Media size limits (FR-CHAT-06 defaults).
 int mediaLimitBytes(String type) => switch (type) {

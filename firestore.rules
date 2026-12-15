@@ -574,7 +574,7 @@ service cloud.firestore {
              'participantPhotos', 'customerId', 'workerId', 'requestId',
              'bookingId', 'lastMessage', 'lastMessageAt', 'lastSenderId',
              'unreadCounts', 'typing', 'pinnedBy', 'mutedBy', 'archivedBy',
-             'blockedBy', 'createdAt', 'updatedAt'])
+             'blockedBy', 'presence', 'createdAt', 'updatedAt'])
         && request.resource.data.get('participants', []) is list
         && request.resource.data.participants.size() == 2
         && request.resource.data.participants[0] is string
@@ -603,7 +603,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['lastMessage', 'lastMessageAt', 'lastSenderId',
                        'unreadCounts', 'typing', 'pinnedBy', 'mutedBy',
-                       'archivedBy', 'blockedBy', 'participantNames',
+                       'archivedBy', 'blockedBy', 'participantNames', 'presence',
                        'participantPhotos', 'updatedAt', 'bookingId',
                        'requestId', 'reported'])
         && chatFieldTypesOk(request.resource.data)
@@ -632,7 +632,7 @@ service cloud.firestore {
         allow create: if contactVerified()
           && isParticipant(parentChat())
           && request.resource.data.keys().hasOnly([
-               'senderId', 'type', 'text', 'mediaUrl', 'mediaPath',
+               'senderId', 'chatId', 'receiverId', 'status', 'isEdited', 'isDeletedForEveryone', 'audioUrl', 'duration', 'mediaData', 'type', 'text', 'mediaUrl', 'mediaPath',
                'mediaName', 'mediaSize', 'mediaMime', 'durationMs', 'lat',
                'lng', 'locationLabel', 'replyToId', 'replyToText',
                'replyToSenderId', 'reactions', 'starredBy', 'deletedFor',
@@ -663,32 +663,33 @@ service cloud.firestore {
               || (request.resource.data.lng is number
                   && request.resource.data.lng >= -180
                   && request.resource.data.lng <= 180))
+          && request.resource.data.get('mediaData', '').size() <= 1000000
           && metaTypesOk(request.resource.data);
         // Any participant may react, star, delete-for-me, and move the
         // delivered/read receipts — nothing else.
         allow update: if isParticipant(parentChat())
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['reactions', 'starredBy', 'deletedFor',
-                         'deliveredTo', 'readBy'])
+                         'deliveredTo', 'readBy', 'status'])
           && metaTypesOk(request.resource.data);
-        // The sender may edit their own text within 5 minutes.
+        // The sender may edit their own text within 15 minutes.
         allow update: if isParticipant(parentChat())
           && resource.data.get('senderId', '') == request.auth.uid
           && resource.data.get('deletedForEveryone', false) == false
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['text', 'editedAt'])
+               .hasOnly(['text', 'editedAt', 'isEdited'])
           && request.resource.data.get('text', null) is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000
           && resource.data.get('createdAt', request.time) is timestamp
           && request.time
-               < resource.data.createdAt + duration.value(5, 'm');
+               < resource.data.createdAt + duration.value(15, 'm');
         // The sender may delete for everyone within 60 minutes: the flag
         // goes true and the text (and any media pointer) is cleared.
         allow update: if isParticipant(parentChat())
           && resource.data.get('senderId', '') == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['deletedForEveryone', 'text', 'mediaUrl',
+               .hasOnly(['deletedForEveryone', 'isDeletedForEveryone', 'text', 'mediaUrl', 'audioUrl', 'mediaData',
                          'mediaPath', 'mediaName'])
           && request.resource.data.get('deletedForEveryone', false) == true
           && request.resource.data.get('text', null) == ''

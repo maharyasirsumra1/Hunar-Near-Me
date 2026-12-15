@@ -6,6 +6,7 @@
 // empty inbox/thread is a clean empty state and a backend failure
 // is a plain named error, never a substitute conversation.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -422,6 +423,8 @@ class _Msg {
     this.reactions = const {},
     this.starred = false,
     this.deletedForEveryone = false,
+    this.isEdited = false,
+    this.mediaData,
     this.tick = TickState.sent,
     this.raw,
   });
@@ -433,15 +436,17 @@ class _Msg {
   final int? durationMs;
   final double? lat, lng;
   final Map<String, String> reactions;
-  final bool starred, deletedForEveryone;
+  final bool starred, deletedForEveryone, isEdited;
+  final String? mediaData;
   final TickState tick;
   final Map<String, dynamic>? raw;
 }
 
 class _QueuedMedia {
   _QueuedMedia(this.file, this.type, this.name, this.mime, this.size,
-      {this.durationMs});
-  final File file;
+      {this.durationMs, this.bytes});
+  final File? file;
+  final Uint8List? bytes;
   final String type, name, mime;
   final int size;
   final int? durationMs;
@@ -469,6 +474,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   AudioPlayer get _play => _player ??= AudioPlayer();
   _Msg? _replyTo;
   String _otherName = 'Chat';
+  String _presenceText = '';
   String _otherUid = '';
   String? _otherPhoto;
   bool _otherPhotoTried = false;
@@ -479,6 +485,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   int _recordSecs = 0;
   String? _playingId;
   final List<_QueuedMedia> _uploads = [];
+  final List<Map<String, dynamic>> _failedTexts = [];
+  double _recordDrag = 0;
+  bool _recordCancelArmed = false;
+  Duration _playPos = Duration.zero;
+  StreamSubscription<Duration>? _posSub;
   Timer? _typingTimer;
   bool _typingSent = false;
 
@@ -496,6 +507,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     _recordTimer?.cancel();
     _typingTimer?.cancel();
     _recorder?.dispose();
+    _posSub?.cancel();
     _player?.dispose();
     super.dispose();
   }
@@ -584,23 +596,52 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             .firstWhere((p) => p != me, orElse: () => '') as String;
       } catch (_) {}
     }
-    // One batch: the message and the thread summary (last message,
-    // unread count) land together, so a failure cannot leave a sent
-    // message that the other side's inbox never shows (v5.1.22).
-    final batch = _db.batch();
-    batch.set(_chatRef.collection('messages').doc(), {
+    var fullShape = {
       ...shape,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    batch.update(_chatRef, {
-      'lastMessage': preview,
-      'lastSenderId': me,
-      'lastMessageAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-      if (_otherUid.isNotEmpty)
-        'unreadCounts.$_otherUid': FieldValue.increment(1),
-    });
-    await batch.commit();
+      'chatId': widget.chatId,
+      'receiverId': _otherUid
+    };
+    final msgRef = _chatRef.collection('messages').doc('${shape['clientId']}');
+    var created = false;
+    Future<void> attempt() async {
+      created = false;
+      await _db.runTransaction((tx) async {
+        final existing = await tx.get(msgRef);
+        if (existing.exists) return;
+        created = true;
+        tx.set(
+            msgRef, {...fullShape, 'createdAt': FieldValue.serverTimestamp()});
+        tx.update(_chatRef, {
+          'lastMessage': preview,
+          'lastSenderId': me,
+          'lastMessageAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          if (_otherUid.isNotEmpty)
+            'unreadCounts.$_otherUid': FieldValue.increment(1),
+        });
+      }).timeout(const Duration(seconds: 12));
+    }
+
+    try {
+      await attempt();
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      // Older deployed rules: retry with the legacy shape so chat
+      // never breaks before updated rules are published.
+      fullShape = Map.of(fullShape)
+        ..removeWhere((k, _) => const {
+              'chatId',
+              'receiverId',
+              'status',
+              'isEdited',
+              'isDeletedForEveryone',
+              'audioUrl',
+              'duration',
+              'mediaData'
+            }.contains(k));
+      await attempt();
+    }
+    if (!created) return;
     // Notify the other participant live (in-app banner + centre;
     // their stored FCM token is ready for a server push).
     if (_otherUid.isNotEmpty) {
@@ -645,10 +686,26 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       _scrollDown();
     } catch (e) {
       logLoadError('send message', e);
-      if (mounted) {
-        _snack(context, chatErrorMessage(e));
-        _ctrl.text = text;
-      }
+      if (mounted)
+        setState(() => _failedTexts.add({'text': text, 'reply': reply}));
+    }
+  }
+
+  Future<void> _retryText(Map<String, dynamic> item) async {
+    setState(() => _failedTexts.remove(item));
+    final reply = item['reply'] as _Msg?;
+    try {
+      await _sendReal(
+          messageDocShape(
+              senderId: _uid!,
+              type: 'text',
+              text: item['text'] as String,
+              replyToId: reply?.id,
+              replyToText: reply?.text,
+              clientId: '${DateTime.now().microsecondsSinceEpoch}'),
+          item['text'] as String);
+    } catch (_) {
+      if (mounted) setState(() => _failedTexts.add(item));
     }
   }
 
@@ -690,15 +747,16 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     await _queueMedia(File(path), 'document', name, mime);
   }
 
-  Future<void> _queueMedia(File file, String type, String name, String mime,
-      {int? durationMs}) async {
-    final size = await file.length();
+  Future<void> _queueMedia(File? file, String type, String name, String mime,
+      {int? durationMs, Uint8List? bytes}) async {
+    final data = bytes ?? await file!.readAsBytes();
+    final size = data.length;
     if (size > mediaLimitBytes(type)) {
       if (mounted) _snack(context, mediaTooLargeMessage(type));
       return;
     }
-    final q =
-        _QueuedMedia(file, type, name, mime, size, durationMs: durationMs);
+    final q = _QueuedMedia(file, type, name, mime, size,
+        durationMs: durationMs, bytes: data);
     setState(() => _uploads.add(q));
     await _upload(q);
   }
@@ -710,17 +768,31 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       q.progress = 0;
     });
     try {
-      final path =
-          'chats/${widget.chatId}/$_uid/${DateTime.now().millisecondsSinceEpoch}_${q.name}';
-      final ref = FirebaseStorage.instance.ref(path);
-      q.task = ref.putFile(q.file, SettableMetadata(contentType: q.mime));
-      q.task!.snapshotEvents.listen((s) {
-        if (mounted && s.totalBytes > 0) {
-          setState(() => q.progress = s.bytesTransferred / s.totalBytes);
-        }
-      });
-      await q.task;
-      final url = await ref.getDownloadURL();
+      final bytes = q.bytes ?? await q.file!.readAsBytes();
+      String? url;
+      String? path;
+      String? mediaData;
+      // Storage is Blaze-blocked on Spark: small voice/image payloads
+      // travel as base64 in Firestore (like profile photos), so the
+      // receiver can play/view them on any device. Larger files use
+      // Firebase Storage when it is enabled.
+      if ((q.type == 'voice' || q.type == 'image') && bytes.length <= 700000) {
+        q.progress = .7;
+        mediaData = 'data:${q.mime};base64,${base64Encode(bytes)}';
+        url = mediaData;
+      } else {
+        path =
+            'chats/${widget.chatId}/$_uid/${DateTime.now().millisecondsSinceEpoch}_${q.name}';
+        final ref = FirebaseStorage.instance.ref(path);
+        q.task = ref.putData(bytes, SettableMetadata(contentType: q.mime));
+        q.task!.snapshotEvents.listen((snap) {
+          if (mounted && snap.totalBytes > 0)
+            setState(
+                () => q.progress = snap.bytesTransferred / snap.totalBytes);
+        });
+        await q.task;
+        url = await ref.getDownloadURL();
+      }
       final shape = messageDocShape(
         senderId: _uid!,
         type: q.type,
@@ -732,6 +804,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         durationMs: q.durationMs,
         clientId: '${DateTime.now().microsecondsSinceEpoch}',
       );
+      if (mediaData != null) shape['mediaData'] = mediaData;
       await _sendReal(shape, messagePreview(shape));
       if (mounted) setState(() => _uploads.remove(q));
       _scrollDown();
@@ -772,7 +845,9 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     final dir = await getTemporaryDirectory();
     final path =
         '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc),
+    await _rec.start(
+        const RecordConfig(
+            encoder: AudioEncoder.aacLc, bitRate: 24000, sampleRate: 22050),
         path: path);
     setState(() {
       _recording = true;
@@ -783,7 +858,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (!mounted) return;
       setState(() =>
           _recordSecs = DateTime.now().difference(_recordStart!).inSeconds);
-      if (_recordSecs >= 300) _toggleRecord(); // 5 min cap (FR-CHAT-06)
+      if (_recordSecs >= 120) _toggleRecord();
     });
   }
 
@@ -795,7 +870,14 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     }
     setState(() => _playingId = m.id);
     try {
-      if (m.mediaUrl != null) {
+      _posSub?.cancel();
+      _posSub = _play.onPositionChanged.listen((d) {
+        if (mounted) setState(() => _playPos = d);
+      });
+      if (m.mediaData != null && m.mediaData!.contains(',')) {
+        await _play
+            .play(BytesSource(base64Decode(m.mediaData!.split(',').last)));
+      } else if (m.mediaUrl != null && !m.mediaUrl!.startsWith('data:')) {
         await _play.play(UrlSource(m.mediaUrl!));
       } else if (m.localPath != null) {
         await _play.play(DeviceFileSource(m.localPath!));
@@ -879,8 +961,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                   initialCenter: LatLng(m.lat!, m.lng!), initialZoom: 15),
               children: [
                 TileLayer(
-                  urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   subdomains: const ['a', 'b', 'c', 'd'],
                   userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
                 ),
@@ -1026,7 +1107,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           if (m.mine && m.type == 'text' && canEditMessage(m.at, now))
             ListTile(
                 leading: const Icon(Icons.edit_outlined),
-                title: const Text('Edit (within 5 minutes)'),
+                title: const Text('Edit (within 15 minutes)'),
                 onTap: () {
                   Navigator.pop(sheet);
                   _editMessage(m);
@@ -1251,7 +1332,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                             backgroundColor: Colors.black),
                         body: Center(
                             child: InteractiveViewer(
-                                child: Image.network(m.mediaUrl!, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white, size: 48)))),
+                                child: Image.network(m.mediaUrl!,
+                                    errorBuilder: (_, __, ___) => const Icon(
+                                        Icons.broken_image,
+                                        color: Colors.white,
+                                        size: 48)))),
                       ))),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
@@ -1315,6 +1400,14 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           ]),
           const SizedBox(width: 8),
           Text(formatDurationMs(m.durationMs ?? 0)),
+          if (_playingId == m.id)
+            SizedBox(
+                width: 70,
+                child: LinearProgressIndicator(
+                    value: (m.durationMs ?? 0) == 0
+                        ? 0
+                        : (_playPos.inMilliseconds / m.durationMs!)
+                            .clamp(0, 1)))
         ]);
       case 'location':
       case 'live_location':
@@ -1388,6 +1481,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                           size: 12,
                           color:
                               m.mine ? Colors.amberAccent : AppColors.accent)),
+                if (m.isEdited)
+                  const Text('edited  ',
+                      style: TextStyle(
+                          fontSize: 10.5, fontStyle: FontStyle.italic)),
                 Text(formatChatTime(m.at, DateTime.now()),
                     style: TextStyle(
                         fontSize: 10.5,
@@ -1484,6 +1581,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                       .difference((typing[_otherUid] as Timestamp).toDate())
                       .inSeconds <
                   8;
+          final pres = (cm['presence'] as Map?)?[_otherUid];
+          _presenceText = pres is Timestamp
+              ? (DateTime.now().difference(pres.toDate()).inMinutes < 2
+                  ? 'online'
+                  : 'last seen ${formatChatTime(pres.toDate(), DateTime.now())}')
+              : '';
           return Column(children: [
             if (otherTyping)
               const Padding(
@@ -1504,11 +1607,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Widget _messagesStream() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: _chatRef
-          .collection('messages')
-          .orderBy('createdAt')
-          .limitToLast(300)
-          .snapshots(),
+      stream: _chatRef.collection('messages').orderBy('createdAt').snapshots(),
       builder: (context, snap) {
         if (snap.hasError) {
           logLoadError('chat messages', snap.error!);
@@ -1534,7 +1633,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             type: m['type'] as String? ?? 'text',
             text: m['text'] as String? ?? '',
             at: ts is Timestamp ? ts.toDate() : DateTime.now(),
-            mediaUrl: m['mediaUrl'] as String?,
+            mediaUrl: (m['mediaUrl'] ?? m['audioUrl']) as String?,
             mediaName: m['mediaName'] as String?,
             durationMs: (m['durationMs'] as num?)?.toInt(),
             lat: (m['lat'] as num?)?.toDouble(),
@@ -1544,7 +1643,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             reactions: ((m['reactions'] as Map?) ?? const {})
                 .map((k, v) => MapEntry('$k', '$v')),
             starred: ((m['starredBy'] as List?) ?? const []).contains(me),
-            deletedForEveryone: m['deletedForEveryone'] == true,
+            deletedForEveryone: m['deletedForEveryone'] == true ||
+                m['isDeletedForEveryone'] == true,
+            isEdited: m['isEdited'] == true || m['editedAt'] != null,
+            mediaData: m['mediaData'] as String?,
             tick: tickStateFor(
               hasServerTimestamp: ts is Timestamp,
               deliveredTo: (m['deliveredTo'] as List?) ?? const [],
@@ -1671,6 +1773,16 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   Widget _composer() {
     return SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final item in _failedTexts)
+          ListTile(
+              dense: true,
+              leading: const Icon(Icons.error_outline, color: AppColors.danger),
+              title: Text(item['text'] as String,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: const Text('Not sent. Check connection.'),
+              trailing: TextButton(
+                  onPressed: () => _retryText(item),
+                  child: const Text('Retry'))),
         if (_uploads.isNotEmpty)
           for (final q in _uploads)
             ListTile(
@@ -1760,7 +1872,9 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                 onSubmitted: (_) => _sendText(),
                 decoration: InputDecoration(
                   hintText: _recording
-                      ? 'Recording… ${_recordSecs}s'
+                      ? (_recordCancelArmed
+                          ? 'Release to cancel'
+                          : 'Recording… ${_recordSecs}s • slide up to cancel')
                       : 'Type a message',
                   isDense: true,
                 ),
@@ -1768,15 +1882,42 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             ),
             const SizedBox(width: 6),
             if (_ctrl.text.trim().isEmpty)
-              FilledButton(
-                onPressed: _toggleRecord,
-                style: FilledButton.styleFrom(
-                    backgroundColor:
-                        _recording ? AppColors.danger : AppColors.primary,
-                    shape: const CircleBorder(),
-                    padding: const EdgeInsets.all(14)),
-                child: Icon(_recording ? Icons.stop : Icons.mic, size: 19),
-              )
+              GestureDetector(
+                  onLongPressStart: (_) {
+                    _recordDrag = 0;
+                    _recordCancelArmed = false;
+                    if (!_recording) _toggleRecord();
+                  },
+                  onLongPressMoveUpdate: (d) {
+                    _recordDrag = d.localOffsetFromOrigin.dy;
+                    _recordCancelArmed = _recordDrag < -70;
+                    if (mounted) setState(() {});
+                  },
+                  onLongPressEnd: (_) async {
+                    if (_recording) {
+                      if (_recordCancelArmed) {
+                        await _rec.cancel();
+                        _recordTimer?.cancel();
+                        if (mounted)
+                          setState(() {
+                            _recording = false;
+                            _recordSecs = 0;
+                          });
+                        _snack(context, 'Voice note cancelled.');
+                      } else {
+                        _toggleRecord();
+                      }
+                    }
+                  },
+                  child: FilledButton(
+                    onPressed: _toggleRecord,
+                    style: FilledButton.styleFrom(
+                        backgroundColor:
+                            _recording ? AppColors.danger : AppColors.primary,
+                        shape: const CircleBorder(),
+                        padding: const EdgeInsets.all(14)),
+                    child: Icon(_recording ? Icons.stop : Icons.mic, size: 19),
+                  ))
             else
               FilledButton(
                 onPressed: _sendText,
@@ -1805,7 +1946,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               backgroundColor: AppColors.tint,
               foregroundColor: AppColors.primaryPressed),
           const SizedBox(width: 9),
-          Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
+          Flexible(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                Text(title, overflow: TextOverflow.ellipsis),
+                if (_presenceText.isNotEmpty)
+                  Text(_presenceText,
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.white70)),
+              ])),
         ]),
         actions: [
           IconButton(

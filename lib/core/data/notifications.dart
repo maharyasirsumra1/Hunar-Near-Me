@@ -158,6 +158,9 @@ class NotificationService {
   final Map<String, DateTime> _recentBanners = {};
   void Function(InAppNotificationBanner banner)? _presenter;
   Timer? _tokenRetry;
+  Timer? _presenceTimer;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _chatsSub;
+  String? _token;
 
   void registerPresenter(
       void Function(InAppNotificationBanner banner)? presenter) {
@@ -171,11 +174,15 @@ class NotificationService {
       if (user?.uid == _uid) return;
       _uid = user?.uid;
       _docsSub?.cancel();
+      _chatsSub?.cancel();
+      _presenceTimer?.cancel();
       _seenDocIds.clear();
       _baselineDone = false;
       if (_uid != null) {
         _listenToMyNotifications(_uid!);
         _registerFcmToken();
+        _startPresence(_uid!);
+        _markDeliveredLive(_uid!);
       }
     });
     try {
@@ -277,6 +284,7 @@ class NotificationService {
     if (uid == null || !firebaseReady) return;
     try {
       final token = await FirebaseMessaging.instance.getToken();
+      _token = token;
       if (token == null || token.isEmpty) return;
       final ref = FirebaseFirestore.instance.collection('users').doc(uid);
       final snap = await ref.get();
@@ -343,4 +351,78 @@ class _NotificationHostState extends State<NotificationHost> {
 
   @override
   Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+extension NotificationServiceExtras on NotificationService {
+  Future<void> removeMyToken() async {
+    final uid = _uid;
+    if (uid == null) return;
+    try {
+      final token = _token ?? await FirebaseMessaging.instance.getToken();
+      await FirebaseFirestore.instance.collection('users').doc(uid).update({
+        'online': false,
+        'lastSeen': FieldValue.serverTimestamp(),
+        if (token != null) 'fcmTokens': FieldValue.arrayRemove([token]),
+        'fcmToken': FieldValue.delete(),
+      });
+      await FirebaseMessaging.instance.deleteToken();
+    } catch (_) {}
+  }
+
+  void _startPresence(String uid) {
+    Future<void> beat() async {
+      try {
+        await FirebaseFirestore.instance.collection('users').doc(uid).update({
+          'online': true,
+          'lastSeen': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+    }
+
+    beat();
+    _presenceTimer = Timer.periodic(const Duration(seconds: 45), (_) => beat());
+  }
+
+  /// Receiver-device delivery: while signed in, incoming messages in
+  /// any of my chats are marked delivered (not read) in real time.
+  void _markDeliveredLive(String uid) {
+    _chatsSub = FirebaseFirestore.instance
+        .collection('chats')
+        .where('participants', arrayContains: uid)
+        .snapshots()
+        .listen((snap) async {
+      for (final chat in snap.docs) {
+        final pres = (chat.data()['presence'] as Map?)?[uid];
+        if (pres is! Timestamp ||
+            DateTime.now().difference(pres.toDate()).inSeconds > 50) {
+          chat.reference.update({
+            'presence.$uid': FieldValue.serverTimestamp()
+          }).catchError((_) {});
+        }
+        final unread =
+            ((chat.data()['unreadCounts'] as Map?)?[uid] as num?)?.toInt() ?? 0;
+        if (unread <= 0) continue;
+        try {
+          final msgs = await chat.reference
+              .collection('messages')
+              .orderBy('createdAt', descending: true)
+              .limit(30)
+              .get();
+          final batch = FirebaseFirestore.instance.batch();
+          var dirty = false;
+          for (final d in msgs.docs) {
+            final m = d.data();
+            if (m['senderId'] == uid) continue;
+            if (!(((m['deliveredTo'] as List?) ?? const []).contains(uid))) {
+              batch.update(d.reference, {
+                'deliveredTo': FieldValue.arrayUnion([uid]),
+              });
+              dirty = true;
+            }
+          }
+          if (dirty) await batch.commit();
+        } catch (_) {}
+      }
+    }, onError: (_) {});
+  }
 }
