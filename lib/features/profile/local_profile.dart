@@ -30,6 +30,12 @@ class LocalProfile extends ChangeNotifier {
   static const _key = 'hunar_local_profile_v1';
   bool _loaded = false;
 
+  /// Account that owns everything cached here (photo included).
+  /// Strictly per-user (v5.1.16): a photo cached for one account is
+  /// never shown for, or uploaded to, another account on the same
+  /// phone/browser.
+  String? ownerUid;
+
   String name = '';
   String bio = '';
   String city = '';
@@ -73,6 +79,7 @@ class LocalProfile extends ChangeNotifier {
       final raw = prefs.getString(_key);
       if (raw != null) {
         final j = jsonDecode(raw) as Map<String, dynamic>;
+        ownerUid = j['ownerUid'] as String?;
         name = j['name'] as String? ?? '';
         bio = j['bio'] as String? ?? '';
         city = j['city'] as String? ?? '';
@@ -103,6 +110,7 @@ class LocalProfile extends ChangeNotifier {
       await prefs.setString(
           _key,
           jsonEncode({
+            'ownerUid': ownerUid,
             'name': name,
             'bio': bio,
             'city': city,
@@ -123,6 +131,34 @@ class LocalProfile extends ChangeNotifier {
 
   bool isFavourite(String workerId) => favourites.contains(workerId);
 
+  /// True only when the cached photo belongs to [uid].
+  bool photoBelongsTo(String? uid) => uid != null && ownerUid == uid;
+
+  /// This account's own photoData, or null for anyone else.
+  String? photoDataFor(String? uid) =>
+      photoBelongsTo(uid) ? photoData : null;
+
+  void _clearIdentity() {
+    name = bio = city = '';
+    photoBase64 = photoData = photoUrl = null;
+    favourites.clear();
+    addresses.clear();
+  }
+
+  /// Sign-out: nothing of this account (photo included) stays cached
+  /// for the next person who signs in on this device.
+  Future<void> resetForSignOut() async {
+    _clearIdentity();
+    ownerUid = null;
+    _loaded = true;
+    _syncedForUid = null;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_key);
+    } catch (_) {}
+  }
+
   /// Compresses a freshly picked photo and keeps it locally. Returns
   /// false when the picked file is not a readable image. Call
   /// [pushPhotoToFirestore] (Edit profile Save does) to sync it.
@@ -132,6 +168,9 @@ class LocalProfile extends ChangeNotifier {
     photoBase64 = base64Encode(jpeg);
     photoData = photoDataUri(jpeg);
     photoUrl = null;
+    ownerUid = firebaseReady
+        ? FirebaseAuth.instance.currentUser?.uid
+        : ownerUid;
     await save();
     return true;
   }
@@ -193,7 +232,7 @@ class LocalProfile extends ChangeNotifier {
   Future<void> mirrorPhotoToWorkerDoc() async {
     if (!firebaseReady) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
+    if (uid == null || !photoBelongsTo(uid)) return;
     try {
       await FirebaseFirestore.instance.collection('workers').doc(uid).update({
         'photoData': photoData ?? '',
@@ -211,6 +250,7 @@ class LocalProfile extends ChangeNotifier {
     if (!firebaseReady) return 'firebase-not-ready';
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return 'not-signed-in';
+    if (!photoBelongsTo(uid)) return 'photo-owner-mismatch';
     try {
       await FirebaseFirestore.instance.collection('users').doc(uid).update({
         'photoData': photoData ?? '',
@@ -271,6 +311,15 @@ class LocalProfile extends ChangeNotifier {
     _syncing = true;
     try {
       await ensureLoaded();
+      if (ownerUid != uid) {
+        // Different account on this device (or an unowned legacy
+        // cache): drop the previous person's photo/profile instead
+        // of showing or uploading it for this account. This
+        // account's own photo is then adopted from Firestore below.
+        _clearIdentity();
+        ownerUid = uid;
+        await save();
+      }
       final doc =
           await FirebaseFirestore.instance.collection('users').doc(uid).get();
       final m = doc.data();
@@ -291,9 +340,9 @@ class LocalProfile extends ChangeNotifier {
         notifyBookings = m['notifyBookings'] as bool;
       }
       // Fill identity fields from the account on a fresh device.
-      if (name.isEmpty && m['name'] is String) name = m['name'] as String;
-      if (bio.isEmpty && m['bio'] is String) bio = m['bio'] as String;
-      if (city.isEmpty && m['city'] is String) city = m['city'] as String;
+      if (m['name'] is String) name = m['name'] as String;
+      if (m['bio'] is String) bio = m['bio'] as String;
+      if (m['city'] is String) city = m['city'] as String;
 
       var photoChangedLocally = false;
       var photoNeedsUpload = false;
@@ -349,6 +398,7 @@ class LocalProfile extends ChangeNotifier {
   }
 
   Future<void> resetForTest() async {
+    ownerUid = null;
     name = bio = city = '';
     language = 'en';
     photoBase64 = photoData = photoUrl = null;
@@ -378,15 +428,21 @@ class ProfileAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: LocalProfile.instance,
-        builder: (_, __) => PhotoAvatar(
+        builder: (_, __) {
+          // Strictly this account's own photo; a previous account's
+          // cached photo on this device is never shown.
+          final uid = firebaseReady
+              ? FirebaseAuth.instance.currentUser?.uid
+              : null;
+          final own = LocalProfile.instance.photoBelongsTo(uid);
+          return PhotoAvatar(
           name: name,
-          // Local bytes cover both the synced photo and a legacy
-          // local-only photo that has not migrated yet.
-          photoBytes: LocalProfile.instance.photoBytes,
-          photoUrl: LocalProfile.instance.photoUrl,
+          photoBytes: own ? LocalProfile.instance.photoBytes : null,
+          photoUrl: own ? LocalProfile.instance.photoUrl : null,
           radius: radius,
           backgroundColor: onDark ? Colors.white24 : null,
           foregroundColor: onDark ? Colors.white : null,
-        ),
+          );
+        },
       );
 }

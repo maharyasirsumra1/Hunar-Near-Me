@@ -95,7 +95,7 @@ Future<void> openChat(BuildContext context, String otherUid,
             otherUid: otherUid,
             myName: LocalProfile.instance.name,
             otherName: otherName,
-            myPhotoData: LocalProfile.instance.photoData,
+            myPhotoData: LocalProfile.instance.photoDataFor(me),
             otherPhotoData: otherPhoto,
             requestId: requestId,
             bookingId: bookingId,
@@ -109,7 +109,7 @@ Future<void> openChat(BuildContext context, String otherUid,
     if (snap.exists) {
       // Keep my name/photo entry current for the other side.
       final photos = (snap.data()?['participantPhotos'] as Map?) ?? const {};
-      final mine = LocalProfile.instance.photoData ?? '';
+      final mine = LocalProfile.instance.photoDataFor(me) ?? '';
       if (photos[me] != mine) {
         try {
           await ref.update({'participantPhotos.$me': mine});
@@ -1420,11 +1420,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           if (n != null && n.isNotEmpty) _otherName = n;
           final photos = (cm['participantPhotos'] as Map?) ?? const {};
           final op = photos[_otherUid] as String?;
-          if (op != null && op.isNotEmpty) _otherPhoto = op;
+          // That person's own photo only; cleared photo clears here.
+          _otherPhoto = (op != null && op.isNotEmpty) ? op : null;
           // Refresh my own photo entry for the other side, and fall
           // back to the other side's public worker photo when the
           // chat document has none yet.
-          final mine = LocalProfile.instance.photoData ?? '';
+          final mine = LocalProfile.instance.photoDataFor(me) ?? '';
           if (me != null && photos[me] != mine) {
             _chatRef.update({'participantPhotos.$me': mine}).catchError((_) {});
           }

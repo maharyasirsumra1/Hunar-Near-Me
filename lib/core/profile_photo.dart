@@ -88,8 +88,36 @@ Uint8List? cachedPhotoBytes(String? data) {
   return _decodeCache[data] = decodePhotoData(data);
 }
 
-/// Avatar from a synced photoData URI (preferred) or a legacy http
-/// photoUrl, falling back to the name initial.
+/// Two-letter initials for a person (first + last name), so every
+/// person without a photo still has their own avatar, never a shared
+/// default image.
+String initialsOf(String name) {
+  final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+  if (parts.isEmpty) return '?';
+  if (parts.length == 1) return parts.first[0].toUpperCase();
+  return (parts.first[0] + parts.last[0]).toUpperCase();
+}
+
+/// Stable per-person avatar colour derived from the person's name:
+/// the same person always gets the same colour, different people
+/// (almost always) get different ones.
+Color avatarColorFor(String name) {
+  const palette = <Color>[
+    Color(0xFF0A5C35), Color(0xFF1565C0), Color(0xFF6A1B9A),
+    Color(0xFFAD1457), Color(0xFFEF6C00), Color(0xFF00838F),
+    Color(0xFF4527A0), Color(0xFFC62828), Color(0xFF2E7D32),
+    Color(0xFF283593), Color(0xFF6D4C41), Color(0xFF00695C),
+  ];
+  var hash = 0;
+  for (final c in name.trim().toLowerCase().codeUnits) {
+    hash = (hash * 31 + c) & 0x7fffffff;
+  }
+  return palette[hash % palette.length];
+}
+
+/// Avatar from that person's own synced photoData URI (preferred) or
+/// their legacy http photoUrl, falling back to their own initials
+/// avatar. Never shows another person's or a shared default photo.
 class PhotoAvatar extends StatelessWidget {
   const PhotoAvatar({
     super.key,
@@ -121,15 +149,18 @@ class PhotoAvatar extends StatelessWidget {
         : (url != null ? NetworkImage(url) : null);
     return CircleAvatar(
       radius: radius,
-      backgroundColor: backgroundColor ?? const Color(0xFFE8F5EE),
+      // No photo: this person's own initials on their own colour.
+      backgroundColor: image != null
+          ? (backgroundColor ?? const Color(0xFFE8F5EE))
+          : avatarColorFor(name),
       backgroundImage: image,
       child: image != null
           ? null
-          : Text(name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
+          : Text(initialsOf(name),
               style: TextStyle(
-                  fontSize: radius * 0.8,
+                  fontSize: radius * 0.72,
                   fontWeight: FontWeight.w700,
-                  color: foregroundColor ?? const Color(0xFF0A5C35))),
+                  color: Colors.white)),
     );
   }
 }

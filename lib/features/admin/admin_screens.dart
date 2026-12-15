@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/data/journey_logic.dart'
     show approvalNeedsFeeOverride, feeStatusInfo, paymentStatusInfo;
 import '../../core/profile_photo.dart';
+import '../profile/local_profile.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -1473,6 +1474,7 @@ class AdminMoreScreen extends StatelessWidget {
                 icon: Icons.logout,
                 onPressed: () async {
                   AdminSession.signOutReset();
+                  await LocalProfile.instance.resetForSignOut();
                   if (adminBackendReady) {
                     await FirebaseAuth.instance.signOut();
                   }

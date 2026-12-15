@@ -327,9 +327,12 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
         'radiusKm': double.tryParse(_radius.text.trim()) ?? 10,
         'experienceYears': int.tryParse(_experience.text.trim()) ?? 0,
         'services': _parseServices(),
-        // Synced account photo on the public worker listing (v5.1.11).
-        if (LocalProfile.instance.photoData != null)
-          'photoData': LocalProfile.instance.photoData,
+        // This worker's own synced photo on their listing only;
+        // '' when they have none (initials avatar shows instead).
+        'photoData': LocalProfile.instance.photoDataFor(me) ?? '',
+        'photoUrl': LocalProfile.instance.photoBelongsTo(me)
+            ? (LocalProfile.instance.photoUrl ?? '')
+            : '',
         'updatedAt': FieldValue.serverTimestamp(),
       };
       if (!exists) {

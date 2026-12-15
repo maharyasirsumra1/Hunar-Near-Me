@@ -10,7 +10,6 @@ import '../../core/data/providers.dart';
 import '../../core/location/place_suggestions.dart';
 import '../../core/location/suggestion_dropdown.dart';
 import '../../core/models/models.dart';
-import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -465,16 +464,9 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                         onTap: () => context.go('/profile'),
                         child: Padding(
                           padding: const EdgeInsets.only(right: 10),
-                          child: ListenableBuilder(
-                            listenable: LocalProfile.instance,
-                            builder: (_, __) => PhotoAvatar(
-                                name: LocalProfile.instance.name,
-                                photoBytes: LocalProfile.instance.photoBytes,
-                                photoUrl: LocalProfile.instance.photoUrl,
-                                radius: 16,
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white),
-                          ),
+                          // Own account photo/initials only.
+                          child: ProfileAvatar(
+                              name: LocalProfile.instance.name, radius: 16),
                         ),
                       ),
                     ]),

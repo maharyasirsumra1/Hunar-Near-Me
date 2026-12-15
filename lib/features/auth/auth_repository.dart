@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/data/journey_logic.dart';
 import '../../core/models/models.dart';
 import 'email_verification.dart';
+import '../profile/local_profile.dart';
 import 'phone_auth.dart';
 import 'profile_sync.dart';
 
@@ -525,6 +526,7 @@ class AuthRepository {
 
   Future<void> logout() async {
     _clear();
+    await LocalProfile.instance.resetForSignOut();
     await _emailService.signOut();
   }
 }
