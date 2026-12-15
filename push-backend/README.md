@@ -64,17 +64,17 @@ Response: `{ "ok": true, "sent": 1, "failed": 0, "recipients": 1 }`
    contents in chat.
 2. **Create the Vercel project:** Vercel → **Add New → Project** →
    import the **Hunar-Near-Me** repo → Project Name
-   `hunar-push-backend` → **Root Directory** `push-backend` →
+   `hunar-push` → **Root Directory** `push-backend` →
    Framework Preset **Other**.
 3. **Environment variable:** add `FIREBASE_SERVICE_ACCOUNT_JSON` and
    paste the **entire contents** of the downloaded JSON file as the
    value.
-4. **Deploy**, then open `https://hunar-push-backend.vercel.app/health`
+4. **Deploy**, then open `https://hunar-push.vercel.app/health`
    — it must say `"configured": true`.
 5. Delete the downloaded key file from your computer after deploying
    (the only copy should live in Vercel's environment variables).
 
-The app already points at `https://hunar-push-backend.vercel.app` by
+The app already points at `https://hunar-push.vercel.app` by
 default (override with `--dart-define=PUSH_BACKEND_URL=https://<host>`).
 Until this backend is deployed, in-app banners, badges and the
 notification centre keep working exactly as before; only closed-app

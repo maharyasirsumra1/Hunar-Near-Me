@@ -40,7 +40,7 @@ import 'providers.dart' show firebaseReady;
 /// ever moves:
 ///   flutter build apk --dart-define=PUSH_BACKEND_URL=https://<host>
 const String kPushBackendUrl = String.fromEnvironment('PUSH_BACKEND_URL',
-    defaultValue: 'https://hunar-push-backend.vercel.app');
+    defaultValue: 'https://hunar-push.vercel.app');
 
 /// Ask the push backend to FCM-push [userIds] so the notification
 /// reaches a fully closed app too. Fire-and-forget best effort: the

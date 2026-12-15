@@ -18,7 +18,7 @@ const RESOURCES = {"canvaskit/canvaskit.js": "140ccb7d34d0a55065fbd422b843add6",
 "flutter.js": "888483df48293866f9f41d3d9274a779",
 "index.html": "941c27b35dd64aaf7792c886ef500203",
 "/": "941c27b35dd64aaf7792c886ef500203",
-"version.json": "25d6fd87f189f58456af99c3461bab2c",
+"version.json": "290b4cf3650819edefce17baafeef278",
 "assets/assets/images/services/ac-repair.png": "2c74b5a294b3d77e79d5b3a2ddd3fcbe",
 "assets/assets/images/services/carpenter.png": "8e8b5fdbdcb70d8904a1e3a0565c079f",
 "assets/assets/images/services/cleaning.png": "3ccdb36b0a0f312dfd97e8577f481ec2",
@@ -76,10 +76,11 @@ const RESOURCES = {"canvaskit/canvaskit.js": "140ccb7d34d0a55065fbd422b843add6",
 "icons/Icon-512.png": "d005ec24d88a4f9eb11523bdc1bb729a",
 "icons/Icon-maskable-192.png": "505eb37b3d80afd4d675c4ccba9056fa",
 "icons/Icon-maskable-512.png": "c6200f3dc34dbef5e43b341d81aa5ac7",
-"flutter_bootstrap.js": "f88a25c1624cb2438c86623f449e8650",
-"main.dart.js": "e7b45313dec7dbc0f27ae2d041a7de6a",
+"flutter_bootstrap.js": "6b398599bc1588c855b7ab1218ecc807",
+"main.dart.js": "c380e9d5ba884d71d15131c7b9329d63",
 "favicon.png": "abb89c0ade45387e6c5f2b5dea590569",
-"manifest.json": "64813f162e7ca972b245f2fe571128a2"};
+"manifest.json": "64813f162e7ca972b245f2fe571128a2",
+"vercel.json": "33c08349dfb8045b45ceadfc632eaec4"};
 // The application shell files that are downloaded before a service worker can
 // start.
 const CORE = ["main.dart.js",

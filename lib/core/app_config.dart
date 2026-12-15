@@ -1,7 +1,7 @@
 /// App-wide constants and runtime flags.
 class AppConfig {
-  static const String appVersion = '5.1.24';
-  static const String versionLabel = 'Version 5.1.24';
+  static const String appVersion = '5.1.25';
+  static const String versionLabel = 'Version 5.1.25';
 
   /// In-app logo artwork (worker mascot in a green location pin).
   static const String logoAsset = 'assets/logo/hunar_logo.png';
