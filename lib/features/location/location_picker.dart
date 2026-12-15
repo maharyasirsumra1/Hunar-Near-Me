@@ -44,7 +44,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   LatLng _center = _johar;
   double _zoom = 15;
   String _address = '', _area = '';
-  bool _verified = true, _loading = false, _satellite = false;
+  bool _verified = true, _loading = false;
   double? _accuracy;
   final _search = TextEditingController(), _note = TextEditingController();
   final _searchFocus = FocusNode();
@@ -56,14 +56,6 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   /// AND the screen underneath it, so posting a request appeared to
   /// go back by itself after choosing a location.
   bool _confirming = false;
-
-  static const shortcuts = {
-    'Johar Town': LatLng(31.4697, 74.2728),
-    'DHA': LatLng(31.4800, 74.4000),
-    'Gulberg': LatLng(31.5204, 74.3587),
-    'F-7 Islamabad': LatLng(33.7215, 73.0540),
-    'Clifton Karachi': LatLng(24.8138, 67.0300),
-  };
 
   @override
   void initState() {
@@ -330,12 +322,9 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                       TileLayer(
                         // Pale Google-Maps-like basemap, no API key:
                         // CARTO Voyager (OSM data), attribution below.
-                        urlTemplate: _satellite
-                            ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-                            : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-                        retinaMode: !_satellite,
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                         userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
-                        subdomains: const ['a', 'b', 'c', 'd'],
                         maxNativeZoom: 20,
                       )
                     else
@@ -415,44 +404,13 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                             ),
                           ),
                         ]),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          height: 36,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              for (final e in shortcuts.entries)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: ActionChip(
-                                      label: Text(e.key),
-                                      backgroundColor: Colors.white,
-                                      elevation: 2,
-                                      onPressed: () => _move(e.value)),
-                                ),
-                            ],
-                          ),
-                        ),
                       ]),
                 ),
               ),
               Positioned(
                 right: 14,
-                bottom: 96,
+                bottom: 92,
                 child: Column(children: [
-                  Material(
-                    elevation: 3,
-                    shape: const CircleBorder(),
-                    color: Colors.white,
-                    child: IconButton(
-                        icon: Icon(_satellite
-                            ? Icons.map_outlined
-                            : Icons.layers_outlined),
-                        tooltip: _satellite ? 'Map view' : 'Satellite view',
-                        onPressed: () =>
-                            setState(() => _satellite = !_satellite)),
-                  ),
-                  const SizedBox(height: 10),
                   Material(
                     elevation: 3,
                     borderRadius: BorderRadius.circular(12),
@@ -493,9 +451,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                         color: Colors.white.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(6)),
                     child: Text(
-                        _satellite
-                            ? 'Imagery © Esri, Maxar, Earthstar Geographics'
-                            : '© OpenStreetMap contributors © CARTO',
+                        '© OpenStreetMap contributors',
                         style: const TextStyle(
                             fontSize: 10, color: AppColors.textSecondary)),
                   )),
@@ -534,28 +490,13 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                     Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              color: AppColors.tint,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: const Icon(Icons.place_outlined,
-                                color: AppColors.primary, size: 21),
-                          ),
-                          const SizedBox(width: 12),
+                          const Icon(Icons.place_outlined,
+                              color: AppColors.primary, size: 24),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('SELECTED LOCATION',
-                                    style: TextStyle(
-                                        color: AppColors.textSecondary,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.7)),
-                                const SizedBox(height: 3),
                                 Text(
                                     _loading
                                         ? 'Finding address…'
@@ -571,40 +512,6 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                               ],
                             ),
                           ),
-                          if (!_loading) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: _verified
-                                    ? AppColors.tint
-                                    : const Color(0xFFFFF5E5),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      _verified
-                                          ? Icons.verified_outlined
-                                          : Icons.info_outline,
-                                      size: 14,
-                                      color: _verified
-                                          ? AppColors.primary
-                                          : AppColors.warning,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(_verified ? 'Verified' : 'Unverified',
-                                        style: TextStyle(
-                                            color: _verified
-                                                ? AppColors.primaryPressed
-                                                : AppColors.warning,
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700)),
-                                  ]),
-                            ),
-                          ],
                         ]),
                     if (!_verified && !_loading)
                       const Padding(
