@@ -3,7 +3,6 @@ import '../../core/branding.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
-import '../../core/data/notifications.dart' show NotificationHost;
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
@@ -12,7 +11,10 @@ import '../../core/widgets/widgets.dart';
 import '../../core/profile_photo.dart';
 import '../auth/profile_sync_banner.dart';
 import '../profile/local_profile.dart';
+import 'app_nav.dart';
 import 'map_search_screen.dart';
+
+export 'app_nav.dart' show CustomerNav, WorkerNav;
 
 /// Worker card used on Home and Search (SRS FR-SRCH-05).
 class WorkerCard extends StatelessWidget {
@@ -569,38 +571,6 @@ Widget _noLiveWorkers(
       onPostRequest: () => context.push('/request/new'),
       onBecomeWorker: () => context.push('/worker/profile'),
     );
-
-class CustomerNav extends StatelessWidget {
-  const CustomerNav({super.key, required this.index});
-  final int index;
-  @override
-  Widget build(BuildContext context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const NotificationHost(),
-          NavigationBar(
-            selectedIndex: index,
-            backgroundColor: Colors.white,
-            indicatorColor: AppColors.tint,
-            onDestinationSelected: (i) => context
-                .go(['/home', '/search', '/requests', '/chats', '/profile'][i]),
-            destinations: const [
-              NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home, color: AppColors.primary),
-                  label: 'Home'),
-              NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
-              NavigationDestination(
-                  icon: Icon(Icons.inbox_outlined), label: 'Requests'),
-              NavigationDestination(
-                  icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
-              NavigationDestination(
-                  icon: Icon(Icons.person_outline), label: 'Profile'),
-            ],
-          ),
-        ],
-      );
-}
 
 /// SCR-032/033 Search + live map: Google-Maps-style full-screen map with
 /// worker pins and a draggable nearby list (see map_search_screen.dart).

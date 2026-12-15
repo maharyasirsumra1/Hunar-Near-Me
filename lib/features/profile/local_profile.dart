@@ -58,6 +58,13 @@ class LocalProfile extends ChangeNotifier {
   bool notifyChat = true;
   bool notifyBookings = true;
 
+  /// How this account entered the app ('customer' or 'worker').
+  /// Persisted per account so a worker who entered as a worker
+  /// reads "Worker" on every screen (profile, chats, nav) and a
+  /// customer reads "Customer", even for dual-role accounts and
+  /// after relogin (v5.1.22).
+  String activeMode = 'customer';
+
   Uint8List? get photoBytes {
     final fromData = decodePhotoData(photoData);
     if (fromData != null) return fromData;
@@ -95,6 +102,7 @@ class LocalProfile extends ChangeNotifier {
         notifyOffers = j['notifyOffers'] != false;
         notifyChat = j['notifyChat'] != false;
         notifyBookings = j['notifyBookings'] != false;
+        activeMode = j['activeMode'] == 'worker' ? 'worker' : 'customer';
       }
     } catch (e) {
       debugPrint('LocalProfile load failed: $e');
@@ -123,6 +131,7 @@ class LocalProfile extends ChangeNotifier {
             'notifyOffers': notifyOffers,
             'notifyChat': notifyChat,
             'notifyBookings': notifyBookings,
+            'activeMode': activeMode,
           }));
     } catch (e) {
       debugPrint('LocalProfile save failed: $e');
@@ -130,6 +139,14 @@ class LocalProfile extends ChangeNotifier {
   }
 
   bool isFavourite(String workerId) => favourites.contains(workerId);
+
+  /// Record the entry mode for the signed-in account and persist it.
+  Future<void> setActiveMode(String mode) async {
+    final m = mode == 'worker' ? 'worker' : 'customer';
+    if (activeMode == m) return;
+    activeMode = m;
+    await save();
+  }
 
   /// True only when the cached photo belongs to [uid].
   bool photoBelongsTo(String? uid) => uid != null && ownerUid == uid;
@@ -143,6 +160,7 @@ class LocalProfile extends ChangeNotifier {
     photoBase64 = photoData = photoUrl = null;
     favourites.clear();
     addresses.clear();
+    activeMode = 'customer';
   }
 
   /// Sign-out: nothing of this account (photo included) stays cached
@@ -404,6 +422,7 @@ class LocalProfile extends ChangeNotifier {
     photoBase64 = photoData = photoUrl = null;
     favourites.clear();
     addresses.clear();
+    activeMode = 'customer';
     _loaded = true;
     _syncedForUid = null;
     final prefs = await SharedPreferences.getInstance();

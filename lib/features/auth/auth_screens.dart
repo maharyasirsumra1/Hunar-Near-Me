@@ -20,6 +20,7 @@ import 'email_verification.dart';
 import 'phone_auth.dart';
 import 'profile_sync.dart';
 import 'verify_email_screen.dart';
+import '../profile/local_profile.dart';
 
 export 'auth_repository.dart' show authRepoProvider;
 
@@ -921,9 +922,12 @@ class _LoginState extends ConsumerState<LoginScreen> {
       }
       // Workers land on their dashboard; everyone else on customer home.
       final roles = (profile?['roles'] as List?) ?? const [];
-      context.go(roles.contains('worker') && !roles.contains('customer')
-          ? '/worker'
-          : '/home');
+      final asWorker =
+          roles.contains('worker') && !roles.contains('customer');
+      await LocalProfile.instance
+          .setActiveMode(asWorker ? 'worker' : 'customer');
+      if (!mounted) return;
+      context.go(asWorker ? '/worker' : '/home');
     } on FirebaseAuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(

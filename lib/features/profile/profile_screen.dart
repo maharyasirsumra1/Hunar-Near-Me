@@ -16,18 +16,21 @@ import '../../core/widgets/widgets.dart';
 import '../auth/auth_screens.dart' show authRepoProvider;
 import '../auth/verify_email_screen.dart'
     show VerifyEmailArgs, emailServiceProvider;
-import '../home/home_screens.dart' show CustomerNav;
+import '../home/app_nav.dart' show CustomerNav, WorkerNav;
+import 'local_profile.dart';
 import 'profile_extras.dart';
 
 /// SCR-069/070/071/073 Profile, edit name, role switch, settings links.
 /// Admin mode entry appears only when the account carries an admin custom
 /// claim (SRS FR-ADM-M1); normal users never see it.
 class ProfileScreen extends ConsumerStatefulWidget {
-  const ProfileScreen({super.key, this.mode = 'customer'});
+  const ProfileScreen({super.key, this.mode});
 
-  /// Current mode ('customer' or 'worker'); the role chip follows
-  /// the mode, not the account's admin claim (v5.1.12).
-  final String mode;
+  /// Entry mode when the route names one ('customer'/'worker');
+  /// otherwise the account's persisted entry mode decides, so a
+  /// worker reads Worker and a customer reads Customer on every
+  /// screen (v5.1.22).
+  final String? mode;
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileState();
 }
@@ -82,9 +85,26 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
               },
               data: (m) => _body(m),
             ),
-      bottomNavigationBar: const CustomerNav(index: 4),
+      bottomNavigationBar: _nav(profile.valueOrNull),
     );
   }
+
+  String _effectiveMode(Map<String, dynamic>? m) {
+    final roles = ((m?['roles'] as List?) ?? const []).map((e) => '$e').toSet();
+    // Single-role accounts always read as that role, any screen.
+    if (roles.contains('worker') && !roles.contains('customer')) {
+      return 'worker';
+    }
+    if (roles.contains('customer') && !roles.contains('worker')) {
+      return 'customer';
+    }
+    return widget.mode ?? LocalProfile.instance.activeMode;
+  }
+
+  Widget _nav(Map<String, dynamic>? m) =>
+      _effectiveMode(m) == 'worker'
+          ? const WorkerNav(index: 4)
+          : const CustomerNav(index: 4);
 
   Widget _body(Map<String, dynamic>? m, {bool loadFailed = false}) {
     // Addresses/favourites/preferences merge with Firestore on entry.
@@ -115,7 +135,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
       // binary); otherwise customer mode / held roles decide.
       final roleLabel = profileRoleLabel(
         roles: roles,
-        mode: widget.mode,
+        mode: _effectiveMode(m),
         isPrivilegedAccount: isAdmin,
         privilegedLabel: kAdminBuild ? 'Admin' : null,
       );
@@ -217,8 +237,10 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
               } catch (e) {
                 logLoadError('become worker', e);
               }
+              LocalProfile.instance.setActiveMode('worker');
               router.push('/worker/profile');
             } else {
+              LocalProfile.instance.setActiveMode('worker');
               context.go('/worker');
             }
           },

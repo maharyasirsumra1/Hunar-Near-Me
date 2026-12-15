@@ -8,6 +8,7 @@ import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/validation.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat;
@@ -438,8 +439,13 @@ Future<int?> _counterDialog(BuildContext context) async {
       ],
     ),
   );
-  final price = int.tryParse(ctrl.text.trim());
-  return (ok == true && price != null && price > 0) ? price : null;
+  if (ok != true) return null;
+  final err = Validate.priceError(ctrl.text, label: 'counter-offer price');
+  if (err != null) {
+    if (context.mounted) _snack(context, err);
+    return null;
+  }
+  return int.parse(ctrl.text.trim());
 }
 
 /// SCR-054/056 Offers on one of my requests; accept creates the

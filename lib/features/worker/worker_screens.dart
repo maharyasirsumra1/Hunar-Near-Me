@@ -8,9 +8,11 @@ import '../../core/data/journey_logic.dart'
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart' show firebaseReady;
 import '../../core/theme/app_colors.dart';
+import '../../core/validation.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat;
+import '../home/app_nav.dart' show WorkerNav;
 import '../profile/local_profile.dart';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
@@ -19,42 +21,6 @@ String? get _uid =>
 
 void _snack(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
-
-class WorkerNav extends StatelessWidget {
-  const WorkerNav({super.key, required this.index});
-  final int index;
-  @override
-  Widget build(BuildContext context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const NotificationHost(),
-          NavigationBar(
-            selectedIndex: index,
-            backgroundColor: Colors.white,
-            indicatorColor: AppColors.tint,
-            onDestinationSelected: (i) => context.go([
-              '/worker',
-              '/worker/requests',
-              '/worker/jobs',
-              '/chats',
-              '/profile?mode=worker'
-            ][i]),
-            destinations: const [
-              NavigationDestination(
-                  icon: Icon(Icons.dashboard_outlined), label: 'Dashboard'),
-              NavigationDestination(
-                  icon: Icon(Icons.inbox_outlined), label: 'Requests'),
-              NavigationDestination(
-                  icon: Icon(Icons.work_outline), label: 'Jobs'),
-              NavigationDestination(
-                  icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
-              NavigationDestination(
-                  icon: Icon(Icons.person_outline), label: 'Profile'),
-            ],
-          ),
-        ],
-      );
-}
 
 /// SCR-112 Worker dashboard: availability, application/fee status, earnings.
 class WorkerDashboardScreen extends StatelessWidget {
@@ -195,7 +161,10 @@ class WorkerDashboardScreen extends StatelessWidget {
                   OutlineButtonX(
                       label: 'Customer view',
                       icon: Icons.home_outlined,
-                      onPressed: () => context.go('/home')),
+                      onPressed: () {
+                        LocalProfile.instance.setActiveMode('customer');
+                        context.go('/home');
+                      }),
                 ]);
               },
             ),
@@ -285,9 +254,58 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
   Future<void> _save({bool submit = false}) async {
     final me = _uid;
     if (me == null) return;
-    if (_name.text.trim().length < 3 || _trade == null) {
-      _snack(context, 'Add your name and main profession.');
+    final nameErr = Validate.nameError(_name.text);
+    if (nameErr != null) {
+      _snack(context, nameErr);
       return;
+    }
+    if (_trade == null) {
+      _snack(context, 'Select your main profession.');
+      return;
+    }
+    final areaErr = Validate.textError(_area.text,
+        label: 'your base area', minLength: 3, maxLength: 120);
+    if (areaErr != null) {
+      _snack(context, areaErr);
+      return;
+    }
+    if (_fee.text.trim().isNotEmpty) {
+      final feeErr = Validate.priceError(_fee.text, label: 'base fee');
+      if (feeErr != null) {
+        _snack(context, feeErr);
+        return;
+      }
+    }
+    final radiusErr = Validate.wholeNumberError(_radius.text,
+        min: 1, max: 100, label: 'Service radius (km)');
+    if (radiusErr != null) {
+      _snack(context, radiusErr);
+      return;
+    }
+    if (_experience.text.trim().isNotEmpty) {
+      final expErr = Validate.wholeNumberError(_experience.text,
+          min: 0, max: 60, label: 'Years of experience');
+      if (expErr != null) {
+        _snack(context, expErr);
+        return;
+      }
+    }
+    if (_bio.text.trim().length > 500) {
+      _snack(context, 'About your work is too long (500 characters max).');
+      return;
+    }
+    // Every service line must be "Name: price" with a real price;
+    // a malformed line is an error, never silently dropped.
+    for (final line in _services.text.split('\n')) {
+      if (line.trim().isEmpty) continue;
+      final parts = line.split(':');
+      if (parts.length != 2 ||
+          parts[0].trim().length < 2 ||
+          Validate.priceError(parts[1], label: 'service price') != null) {
+        _snack(context,
+            'Each service line must look like "Fan repair: 500". Fix: $line');
+        return;
+      }
     }
     if (submit) {
       // Approval gate: at least one verified contact — e-mail OR mobile
@@ -381,8 +399,9 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
           'Your fee payment is already sent and waiting for verification.');
       return;
     }
-    if (me == null || _payRef.text.trim().isEmpty) {
-      _snack(context, 'Enter the payment reference from your transfer.');
+    final refErr = Validate.referenceError(_payRef.text);
+    if (me == null || refErr != null) {
+      _snack(context, refErr ?? 'Sign in again to send the fee payment.');
       return;
     }
     // The fee write merges into the worker document; without a saved
@@ -569,18 +588,57 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
   /// hidden immediately, restored if the backend write fails.
   final Set<String> _hidden = {};
 
+  @override
+  void initState() {
+    super.initState();
+    _markRequestNotificationsRead();
+  }
+
+  /// Opening Requests clears the bottom-nav new-request badge.
+  Future<void> _markRequestNotificationsRead() async {
+    final me = _uid;
+    if (me == null) return;
+    try {
+      final snap = await _db
+          .collection('notifications')
+          .where('userId', isEqualTo: me)
+          .limit(50)
+          .get();
+      final batch = _db.batch();
+      var dirty = false;
+      for (final d in snap.docs) {
+        final n = d.data();
+        if (n['read'] != true &&
+            (n['type'] == 'new_request' || n['type'] == 'offer_countered')) {
+          batch.update(d.reference, {
+            'read': true,
+            'readAt': FieldValue.serverTimestamp(),
+          });
+          dirty = true;
+        }
+      }
+      if (dirty) await batch.commit();
+    } catch (e) {
+      logLoadError('mark request notifications read', e);
+    }
+  }
+
   Future<void> _offer(
       BuildContext context,
       QueryDocumentSnapshot<Map<String, dynamic>> request,
-      String myName) async {
+      String myName,
+      {bool acceptAtProposedPrice = false}) async {
     final price = TextEditingController(
         text: '${(request.data()['proposedPrice'] as num?) ?? ''}');
-    final message = TextEditingController();
+    final message = TextEditingController(
+        text: acceptAtProposedPrice
+            ? 'I accept your request and can come to do this work.'
+            : '');
     final eta = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Make an offer'),
+        title: Text(acceptAtProposedPrice ? 'Accept request' : 'Make an offer'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(
               controller: price,
@@ -602,12 +660,31 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
               child: const Text('Cancel')),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Send offer')),
+              child: Text(acceptAtProposedPrice ? 'Accept' : 'Send offer')),
         ],
       ),
     );
-    final p = int.tryParse(price.text.trim());
-    if (ok != true || p == null || p <= 0 || _uid == null) return;
+    if (ok != true || _uid == null) return;
+    final priceErr = Validate.priceError(price.text, label: 'offer price');
+    if (priceErr != null) {
+      if (context.mounted) _snack(context, priceErr);
+      return;
+    }
+    if (eta.text.trim().isNotEmpty) {
+      final etaErr = Validate.wholeNumberError(eta.text,
+          min: 5, max: 1440, label: 'Arrival time (minutes)');
+      if (etaErr != null) {
+        if (context.mounted) _snack(context, etaErr);
+        return;
+      }
+    }
+    if (message.text.trim().length > 500) {
+      if (context.mounted) {
+        _snack(context, 'Message is too long (500 characters max).');
+      }
+      return;
+    }
+    final p = int.parse(price.text.trim());
     // Disappear immediately; come back only if the write fails.
     if (mounted) setState(() => _hidden.add(request.id));
     try {
@@ -640,7 +717,10 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         body: '${request.data()['category'] ?? ''} • ${pkr(p)}',
         requestId: request.id,
       );
-      if (context.mounted) _snack(context, 'Offer sent.');
+      if (context.mounted) {
+        _snack(context,
+            acceptAtProposedPrice ? 'Request accepted. The customer will confirm and the job will appear in My jobs.' : 'Offer sent.');
+      }
     } on FirebaseException {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
@@ -817,7 +897,13 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                           fontSize: 12.5)),
                                   const SizedBox(height: 10),
                                   Wrap(spacing: 10, runSpacing: 8, children: [
-                                    FilledButton(
+                                    FilledButton.icon(
+                                        onPressed: () => _offer(context, d,
+                                            myName,
+                                            acceptAtProposedPrice: true),
+                                        icon: const Icon(Icons.check, size: 18),
+                                        label: const Text('Accept')),
+                                    OutlinedButton(
                                         onPressed: () =>
                                             _offer(context, d, myName),
                                         child: const Text('Make offer')),

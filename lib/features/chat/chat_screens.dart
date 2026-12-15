@@ -29,7 +29,7 @@ import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
-import '../home/home_screens.dart' show CustomerNav;
+import '../home/app_nav.dart' show CustomerNav, WorkerNav;
 import '../profile/local_profile.dart';
 import 'chat_models.dart';
 
@@ -80,6 +80,17 @@ Future<void> openChat(BuildContext context, String otherUid,
           if (b?['customerId'] is String && b?['workerId'] is String) {
             customerId = b!['customerId'] as String;
             workerId = b['workerId'] as String;
+          }
+        } catch (_) {}
+      } else if (requestId != null) {
+        // Worker opening chat from a customer request: the request's
+        // customerId is the customer, I am the worker — never swap.
+        try {
+          final req = await _db.collection('requests').doc(requestId).get();
+          final cid = req.data()?['customerId'];
+          if (cid is String && cid.isNotEmpty) {
+            customerId = cid;
+            workerId = cid == me ? otherUid : me;
           }
         } catch (_) {}
       }
@@ -384,7 +395,9 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                 ),
         ),
       ]),
-      bottomNavigationBar: const CustomerNav(index: 3),
+      bottomNavigationBar: LocalProfile.instance.activeMode == 'worker'
+          ? const WorkerNav(index: 3)
+          : const CustomerNav(index: 3),
     );
   }
 }
@@ -499,9 +512,19 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   DocumentReference<Map<String, dynamic>> get _chatRef =>
       _db.collection('chats').doc(widget.chatId);
 
-  Future<void> _markReadAndDelivered() async {
+  bool _markingRead = false;
+  String _lastMarkedMessageId = '';
+
+  Future<void> _markReadAndDelivered({String latestIncomingId = ''}) async {
     final me = _uid;
-    if (me == null) return;
+    if (me == null || _markingRead) return;
+    // Already marked up to this message: writing again on every
+    // rebuild looped Firestore writes and froze the thread.
+    if (latestIncomingId.isNotEmpty &&
+        latestIncomingId == _lastMarkedMessageId) {
+      return;
+    }
+    _markingRead = true;
     try {
       await _chatRef.update({'unreadCounts.$me': 0});
       final msgs = await _chatRef
@@ -525,8 +548,13 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         }
       }
       if (dirty) await batch.commit();
+      if (latestIncomingId.isNotEmpty) {
+        _lastMarkedMessageId = latestIncomingId;
+      }
     } catch (e) {
       logLoadError('chat mark read', e);
+    } finally {
+      _markingRead = false;
     }
   }
 
@@ -556,11 +584,15 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             .firstWhere((p) => p != me, orElse: () => '') as String;
       } catch (_) {}
     }
-    await _chatRef.collection('messages').add({
+    // One batch: the message and the thread summary (last message,
+    // unread count) land together, so a failure cannot leave a sent
+    // message that the other side's inbox never shows (v5.1.22).
+    final batch = _db.batch();
+    batch.set(_chatRef.collection('messages').doc(), {
       ...shape,
       'createdAt': FieldValue.serverTimestamp(),
     });
-    await _chatRef.update({
+    batch.update(_chatRef, {
       'lastMessage': preview,
       'lastSenderId': me,
       'lastMessageAt': FieldValue.serverTimestamp(),
@@ -568,6 +600,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (_otherUid.isNotEmpty)
         'unreadCounts.$_otherUid': FieldValue.increment(1),
     });
+    await batch.commit();
     // Notify the other participant live (in-app banner + centre;
     // their stored FCM token is ready for a server push).
     if (_otherUid.isNotEmpty) {
@@ -585,6 +618,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   Future<void> _sendText() async {
     final text = _ctrl.text.trim();
     if (text.isEmpty) return;
+    if (text.length > 4000) {
+      _snack(context, 'Message is too long (4000 characters max).');
+      return;
+    }
     if (_blocked) {
       _snack(context,
           'You have blocked this user. Unblock them to send a message.');
@@ -1517,9 +1554,18 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             raw: m,
           );
         }).toList();
-        // Mark newly arrived messages read while the room is open.
-        WidgetsBinding.instance
-            .addPostFrameCallback((_) => _markReadAndDelivered());
+        // Mark newly arrived messages read while the room is open —
+        // only when one is actually unread (no write loop).
+        final unreadIncoming = snap.data!.docs.where((d) {
+          final m = d.data();
+          return m['senderId'] != me &&
+              !(((m['readBy'] as List?) ?? const []).contains(me));
+        }).toList();
+        if (unreadIncoming.isNotEmpty) {
+          final latestId = unreadIncoming.last.id;
+          WidgetsBinding.instance.addPostFrameCallback(
+              (_) => _markReadAndDelivered(latestIncomingId: latestId));
+        }
         return _thread(msgs);
       },
     );

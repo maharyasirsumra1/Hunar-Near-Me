@@ -72,6 +72,62 @@ class Validate {
     return null;
   }
 
+  /// Pakistani mobile: 03XXXXXXXXX (11 digits).
+  static String? mobileError(String? value) {
+    final m = (value ?? '').trim().replaceAll(RegExp(r'[\s-]'), '');
+    if (m.isEmpty) return 'Enter your mobile number.';
+    if (!RegExp(r'^03\d{9}$').hasMatch(m)) {
+      return 'Enter a valid mobile number, for example 03001234567.';
+    }
+    return null;
+  }
+
+  /// Whole-rupee amount within [min]..[max].
+  static String? priceError(String? value,
+      {int min = 1, int max = 1000000, String label = 'price'}) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return 'Enter the $label.';
+    final n = int.tryParse(v);
+    if (n == null) return 'The $label must be a whole number of rupees.';
+    if (n < min) return 'The $label must be at least Rs. $min.';
+    if (n > max) return 'The $label must be Rs. $max or less.';
+    return null;
+  }
+
+  /// Whole number within [min]..[max] (ETA minutes, years, km).
+  static String? wholeNumberError(String? value,
+      {required int min, required int max, required String label}) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return 'Enter $label.';
+    final n = int.tryParse(v);
+    if (n == null) return '$label must be a whole number.';
+    if (n < min || n > max) return '$label must be between $min and $max.';
+    return null;
+  }
+
+  /// Free text with a real minimum and a sane maximum.
+  static String? textError(String? value,
+      {required String label, int minLength = 3, int maxLength = 500}) {
+    final t = (value ?? '').trim();
+    if (t.length < minLength) {
+      return 'Enter $label (at least $minLength characters).';
+    }
+    if (t.length > maxLength) return '$label is too long.';
+    return null;
+  }
+
+  /// Payment reference / TID: letters, digits and dashes only.
+  static String? referenceError(String? value) {
+    final r = (value ?? '').trim();
+    if (r.length < 4) {
+      return 'Enter the payment reference from your transfer.';
+    }
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9\-]*$').hasMatch(r)) {
+      return 'Payment reference can only contain letters, numbers and dashes.';
+    }
+    return null;
+  }
+
   /// Password: 8+ chars, a letter, a number, no spaces.
   static String? passwordError(String? value) {
     final p = value ?? '';

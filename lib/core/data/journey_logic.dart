@@ -589,3 +589,26 @@ Set<String> mergeFavourites(Set<String> local, Object? remoteRaw) {
       : const <String>[];
   return {...remote, ...local};
 }
+
+
+// ---------------------------------------------------------- nav badges
+
+/// Unread in-app notifications of the given types (bottom-nav badge:
+/// new requests for a worker, offers/bookings for a customer).
+int unreadNotificationCount(
+  Iterable<Map<String, dynamic>> notifications,
+  Set<String> types,
+) =>
+    notifications
+        .where((n) => n['read'] != true && types.contains('${n['type']}'))
+        .length;
+
+/// Total unread chat messages across my threads (Chats badge).
+int chatUnreadTotal(
+  Iterable<Map<String, dynamic>> chats,
+  String uid,
+) =>
+    chats.fold(
+        0,
+        (sum, c) =>
+            sum + (((c['unreadCounts'] as Map?)?[uid] as num?)?.toInt() ?? 0));

@@ -10,6 +10,7 @@ import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/validation.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
@@ -219,9 +220,16 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
       await _chooseLocation();
       return;
     }
-    if (_desc.text.trim().length < 5) {
+    final descErr = Validate.textError(_desc.text,
+        label: 'the problem description', minLength: 5, maxLength: 500);
+    if (descErr != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(descErr)));
+      return;
+    }
+    if (_when != null && _when!.isBefore(DateTime.now())) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Describe the problem in a few words.')));
+          content: Text('Choose a future date and time for the job.')));
       return;
     }
     _continuing = true;
