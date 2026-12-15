@@ -1,0 +1,16 @@
+{
+  "name": "hunar-push-backend",
+  "version": "1.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Hunar Near Me FCM push notification sender for Vercel serverless (firebase-admin, service account from environment only)",
+  "engines": {
+    "node": "20.x"
+  },
+  "scripts": {
+    "test": "node --test test/push.test.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}

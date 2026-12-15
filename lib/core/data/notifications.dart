@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -7,6 +8,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 
 import 'journey_logic.dart';
 import 'providers.dart' show firebaseReady;
@@ -27,11 +29,67 @@ import 'providers.dart' show firebaseReady;
 /// * FCM foreground messages (`onMessage`) are presented the same
 ///   way; tapping a push (`onMessageOpenedApp` / initial message)
 ///   routes to the related screen.
-/// * Honest limit: a push that wakes a fully closed app needs a
-///   server (Cloud Functions/Blaze or another backend) to send FCM
-///   to the stored token — no client can push to another phone.
-///   Until then the live listener + notification centre are the
-///   channel, and the token is ready for the server when it exists.
+/// * Closed-app push: every notification below also calls the push
+///   backend (`push-backend/` in this repo, deployed on Vercel),
+///   which verifies the caller's ID token and sends FCM to the
+///   recipients' stored tokens server-side. Until that backend is
+///   deployed the call simply fails quietly and the live listener +
+///   notification centre remain the channel.
+/// Push backend (FCM sender on Vercel, see `push-backend/`). The
+/// default is the live deployment name; override at build time if it
+/// ever moves:
+///   flutter build apk --dart-define=PUSH_BACKEND_URL=https://<host>
+const String kPushBackendUrl = String.fromEnvironment('PUSH_BACKEND_URL',
+    defaultValue: 'https://hunar-push-backend.vercel.app');
+
+/// Ask the push backend to FCM-push [userIds] so the notification
+/// reaches a fully closed app too. Fire-and-forget best effort: the
+/// in-app notification document is already saved, and a backend that
+/// is not deployed yet must never break request/offer/chat flows.
+void sendPushBestEffort(
+  Iterable<String> userIds, {
+  required String type,
+  required String title,
+  required String body,
+  String? requestId,
+  String? bookingId,
+  String? chatId,
+  String? announcementId,
+}) {
+  final targets = userIds.where((id) => id.isNotEmpty).toSet().toList();
+  if (targets.isEmpty || !firebaseReady) return;
+  unawaited(() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      final idToken = await user.getIdToken();
+      if (idToken == null || idToken.isEmpty) return;
+      await http
+          .post(
+            Uri.parse('$kPushBackendUrl/send-push'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({
+              'userIds': targets,
+              'type': type,
+              'title': title,
+              'body': body,
+              if (requestId != null) 'requestId': requestId,
+              if (bookingId != null) 'bookingId': bookingId,
+              if (chatId != null) 'chatId': chatId,
+              if (announcementId != null) 'announcementId': announcementId,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Push backend unreachable/not deployed yet: in-app channel
+      // already delivered the notification.
+    }
+  }());
+}
+
 Future<void> sendNotification({
   required String userId,
   required String type,
@@ -61,6 +119,15 @@ Future<void> sendNotification({
   } catch (_) {
     // Best effort: the request/offer/booking/message itself saved.
   }
+  sendPushBestEffort(
+    [userId],
+    type: type,
+    title: title,
+    body: body,
+    requestId: requestId,
+    bookingId: bookingId,
+    chatId: chatId,
+  );
 }
 
 /// Fan-out variant (new request to category-matched workers,
@@ -106,6 +173,15 @@ Future<void> sendNotifications(
   } catch (_) {
     // Best effort, as above.
   }
+  sendPushBestEffort(
+    targets,
+    type: type,
+    title: title,
+    body: body,
+    requestId: requestId,
+    bookingId: bookingId,
+    announcementId: announcementId,
+  );
 }
 
 /// Route a notification (document fields or FCM data) points at.

@@ -16,6 +16,7 @@ import '../../core/data/journey_logic.dart'
         notificationDocShape,
         statusLabel,
         workerApprovable;
+import '../../core/data/notifications.dart' show sendPushBestEffort;
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
@@ -458,6 +459,17 @@ Future<Map<String, dynamic>> adminDirectAction(
           }
         }
         await batch.commit();
+        sendPushBestEffort(
+          [b['customerId'], b['workerId']]
+              .whereType<String>()
+              .where((id) => id.isNotEmpty && id != me),
+          type: 'booking_update',
+          title: action == 'cancel'
+              ? 'Booking cancelled by admin'
+              : 'Booking completed by admin',
+          body: reason,
+          bookingId: bookingId,
+        );
         return {'ok': true, 'bookingId': bookingId, 'status': newStatus};
       case 'adminModerateReview':
         final hidden = data['hidden'];
@@ -523,12 +535,18 @@ Future<Map<String, dynamic>> adminDirectAction(
           }
           await batch.commit();
         }
+        sendPushBestEffort(
+          recipients,
+          type: 'announcement',
+          title: title,
+          body: body,
+          announcementId: announcementRef.id,
+        );
         return {
           'ok': true,
           'sent': recipients.length,
           'announcementId': announcementRef.id,
-          'note':
-              'In-app notifications sent. Push notifications need Cloud Functions (Blaze plan).',
+          'note': 'Notifications sent.',
         };
       default:
         throw AdminCallException(

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/", "destination": "/api/health" },
+    { "source": "/health", "destination": "/api/health" },
+    { "source": "/send-push", "destination": "/api/send-push" }
+  ],
+  "framework": null,
+  "functions": {
+    "api/*.js": { "maxDuration": 30 }
+  },
+  "outputDirectory": "public"
+}

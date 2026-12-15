@@ -1,6 +1,6 @@
 # Hunar Near Me
 
-**Version 5.1.23** · Local Skill & Talent
+**Version 5.1.24** · Local Skill & Talent
 
 Hunar Near Me is a mobile marketplace for Pakistan that helps customers find,
 compare, negotiate with, book and chat with local skilled workers —
@@ -77,7 +77,7 @@ admin account plus Firebase custom claims, not hiding the file.
 | Database | Cloud Firestore, secured by `firestore.rules` |
 | File storage | Firebase Storage, secured by `storage.rules` |
 | Server logic | Cloud Functions for Firebase (`functions/`, TypeScript) |
-| Push notifications | Firebase Cloud Messaging |
+| Push notifications | Firebase Cloud Messaging, sent by the serverless push backend (`push-backend/`) |
 | Maps | flutter_map + OpenStreetMap tiles, Nominatim/Photon place search |
 
 Admin power lives in Firebase custom claims (`adminRole`, `adminModules`).
@@ -118,6 +118,7 @@ flutter build apk --release --flavor admin --dart-define=ADMIN_BUILD=true --dart
   worker, profile, admin)
 - `web-app/` — built web version deployed on Vercel
 - `otp-backend/` — serverless email OTP backend
+- `push-backend/` — serverless FCM push notification sender (see its README for deploy steps)
 - `functions/` — Cloud Functions (TypeScript)
 - `firestore.rules`, `storage.rules`, `firebase.json` — backend configuration
 - `assets/` — app logo, category and hero artwork
