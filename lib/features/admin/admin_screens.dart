@@ -1215,17 +1215,17 @@ class _AdminSupportState extends State<AdminSupportScreen> {
       await ref.update({'status': 'resolved'});
       await auditAdmin('support_resolve');
       if (mounted) adminSnack(context, 'Ticket resolved.');
-    } on FirebaseException catch (e) {
+    } on FirebaseException {
       if (mounted) {
         setState(() => _hidden.remove('${m['id']}'));
         adminSnack(context,
-            'Could not resolve this ticket. Please try again.\nCode: ${e.code}');
+            'Could not resolve this ticket. Please try again.');
       }
     } catch (_) {
       if (mounted) {
         setState(() => _hidden.remove('${m['id']}'));
         adminSnack(context,
-            'Could not resolve this ticket. Please try again.\nCode: internal');
+            'Could not resolve this ticket. Please try again.');
       }
     }
   }

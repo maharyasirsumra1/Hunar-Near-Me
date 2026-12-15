@@ -162,7 +162,7 @@ class WorkerProfileScreen extends ConsumerWidget {
               title: 'Could not load profile',
               subtitle:
                   'Check your internet connection or the server setup and try again.'
-                  '\nCode: ${snap.error}',
+                  '',
               actionLabel: 'Try again',
               onAction: () =>
                   context.pushReplacement('/worker-profile/$workerId'),
@@ -496,14 +496,14 @@ class _OffersState extends State<OffersScreen> {
       if (mounted) {
         setState(() => _accepted = false);
         _snack(context,
-            'Could not accept this offer. Check the server setup and try again.\nCode: ${e.code}');
+            'Could not accept this offer. Check the server setup and try again.');
       }
     } catch (e) {
       logLoadError('accept offer', e);
       if (mounted) {
         setState(() => _accepted = false);
         _snack(context,
-            'Could not accept this offer. Check the server setup and try again.\nCode: internal');
+            'Could not accept this offer. Check the server setup and try again.');
       }
     }
   }
@@ -669,7 +669,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     } catch (e) {
       logLoadError('booking status', e);
       if (mounted) {
-        _snack(context, 'Could not update the booking.\nCode: $e');
+        _snack(context, 'Could not update the booking.');
       }
     }
   }

@@ -153,7 +153,7 @@ String mediaTooLargeMessage(String type) {
   return 'File is too large. Maximum $mb MB.';
 }
 
-/// Specific English chat error + support code line. Never a bare
+/// Specific English chat error, no raw code. Never a bare
 /// generic message when the cause is known.
 String chatErrorMessage(Object error) {
   final s = '$error';
@@ -168,9 +168,7 @@ String chatErrorMessage(Object error) {
                       ? 'not-found'
                       : 'unknown');
   final body = switch (code) {
-    'permission-denied' =>
-      'The chat server refused permission. Firestore rules may not '
-          'be deployed yet (see the guide).',
+    'permission-denied' => 'You do not have access to this chat yet.',
     'unavailable' ||
     'network-request-failed' =>
       'No internet connection. Check your connection and try again.',
@@ -184,7 +182,7 @@ String chatErrorMessage(Object error) {
       'File upload failed. Storage may not be set up yet.',
     _ => 'Something went wrong in chat. Please try again.',
   };
-  return '$body\nCode: $code';
+  return body;
 }
 
 /// Last-message preview for inbox (media gets a labelled preview).

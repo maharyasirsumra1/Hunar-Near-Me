@@ -90,12 +90,12 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
           content: Text(ok
               ? 'Profile photo added. Tap Save to sync it to your account.'
               : 'That file is not a readable photo. Please choose '
-                  'another image.\nCode: invalid-image')));
+                  'another image.')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(
-                'Could not add the photo. Please check permission.\nCode: $e')));
+                'Could not add the photo. Please check permission.')));
       }
     }
   }
@@ -153,7 +153,6 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
     lp.city = _city.text.trim();
     await lp.save();
     var synced = false;
-    var syncCode = 'not-signed-in';
     try {
       final user = firebaseReady ? FirebaseAuth.instance.currentUser : null;
       if (user != null) {
@@ -192,10 +191,8 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
         ref.invalidate(myProfileProvider);
       }
     } on FirebaseException catch (e) {
-      syncCode = e.code;
       logLoadError('edit profile sync', e);
     } catch (e) {
-      syncCode = 'unknown';
       logLoadError('edit profile sync', e);
     }
     if (!mounted) return;
@@ -204,7 +201,7 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
         content: Text(synced
             ? 'Profile saved and synced to your account.'
             : 'Profile saved on this phone. Server sync is still '
-                'pending.\nCode: $syncCode')));
+                'pending.')));
     if (Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
@@ -577,7 +574,7 @@ class SettingsScreen extends ConsumerWidget {
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                         content:
                             Text('Could not delete your account. Please log in '
-                                'again and try once more.\nCode: $e')));
+                                'again and try once more.')));
                   }
                 }
               },

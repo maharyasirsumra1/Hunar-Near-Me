@@ -112,13 +112,13 @@ void main() {
       expect(mediaLimitBytes('document'), 25 * 1024 * 1024);
     });
 
-    test('specific English errors carry Code line', () {
+    test('specific English errors, no raw code', () {
       final e = chatErrorMessage(
           Exception('[cloud_firestore/permission-denied] denied'));
-      expect(e, contains('Code: permission-denied'));
+      expect(e, isNot(contains('Code:')));
       expect(e, contains('Firestore rules'));
-      expect(chatErrorMessage(Exception('unavailable')),
-          contains('Code: unavailable'));
+      expect(
+          chatErrorMessage(Exception('unavailable')), contains('No internet'));
     });
 
     test('previews label media', () {
@@ -187,7 +187,8 @@ void main() {
       (tester) async {
     await pumpAt(tester, const ChatRoomScreen(chatId: 'demo_chat_bilal'));
     expect(find.text('Bilal Hussain'), findsWidgets);
-    await tester.enterText(find.byType(TextField).last, 'Can you come tomorrow?');
+    await tester.enterText(
+        find.byType(TextField).last, 'Can you come tomorrow?');
     await tester.pump();
     await tester.tap(find.byIcon(Icons.send));
     await tester.pump(const Duration(milliseconds: 400));

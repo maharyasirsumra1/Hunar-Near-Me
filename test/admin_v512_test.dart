@@ -263,6 +263,10 @@ void main() {
       expect(plainCallableError('permission-denied', null),
           contains('not allowed'));
       expect(plainCallableError('weird-code', null), isNot(contains('weird')));
+      expect(plainCallableError('internal', 'internal'),
+          'Something went wrong. Please try again.');
+      expect(
+          plainCallableError('internal', 'internal'), isNot(contains('Code:')));
     });
 
     testWidgets('gate denies an account without admin role', (tester) async {

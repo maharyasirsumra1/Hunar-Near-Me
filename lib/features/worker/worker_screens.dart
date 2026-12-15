@@ -146,7 +146,7 @@ class WorkerDashboardScreen extends StatelessWidget {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                               content: Text('Could not change availability.'
-                                  '\nCode: $e')));
+                                  '')));
                         }
                       }
                     },
@@ -363,7 +363,7 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
     } catch (e) {
       if (mounted) {
         _snack(context,
-            'Could not save your profile. Check the server setup.\nCode: $e');
+            'Could not save your profile. Check the server setup.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -420,7 +420,7 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
       }
     } catch (e) {
       if (mounted) {
-        _snack(context, 'Could not send the fee payment.\nCode: $e');
+        _snack(context, 'Could not send the fee payment.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -641,17 +641,17 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         requestId: request.id,
       );
       if (context.mounted) _snack(context, 'Offer sent.');
-    } on FirebaseException catch (e) {
+    } on FirebaseException {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
         _snack(context,
-            'Could not send the offer. Please try again.\nCode: ${e.code}');
+            'Could not send the offer. Please try again.');
       }
     } catch (_) {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
         _snack(context,
-            'Could not send the offer. Please try again.\nCode: internal');
+            'Could not send the offer. Please try again.');
       }
     }
   }
@@ -667,17 +667,17 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         'declinedRequestIds': FieldValue.arrayUnion([request.id])
       });
       if (mounted) _snack(context, 'Request declined.');
-    } on FirebaseException catch (e) {
+    } on FirebaseException {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
         _snack(context,
-            'Could not decline this request. Please try again.\nCode: ${e.code}');
+            'Could not decline this request. Please try again.');
       }
     } catch (_) {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
         _snack(context,
-            'Could not decline this request. Please try again.\nCode: internal');
+            'Could not decline this request. Please try again.');
       }
     }
   }

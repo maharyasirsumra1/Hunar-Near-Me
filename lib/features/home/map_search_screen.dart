@@ -282,7 +282,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
     final loadErrorLabel = async?.hasError == true
         ? describeLoadError(async!.error!)
         : (!connected && (connection.valueOrNull?.detail.isNotEmpty ?? false)
-            ? 'Code: ${connection.valueOrNull!.detail}'
+            ? 'Could not reach the server. Check your connection.'
             : null);
     final height = MediaQuery.of(context).size.height;
 

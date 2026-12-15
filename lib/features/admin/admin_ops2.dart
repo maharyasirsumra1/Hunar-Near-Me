@@ -169,17 +169,17 @@ class _AdminReportsState extends State<AdminReportsScreen> {
       await ref.update({'status': 'resolved'});
       await auditAdmin('report_resolve');
       if (mounted) adminSnack(context, 'Report resolved.');
-    } on FirebaseException catch (e) {
+    } on FirebaseException {
       if (mounted) {
         setState(() => _hidden.remove('${m['id']}'));
         adminSnack(context,
-            'Could not resolve this report. Please try again.\nCode: ${e.code}');
+            'Could not resolve this report. Please try again.');
       }
     } catch (_) {
       if (mounted) {
         setState(() => _hidden.remove('${m['id']}'));
         adminSnack(context,
-            'Could not resolve this report. Please try again.\nCode: internal');
+            'Could not resolve this report. Please try again.');
       }
     }
   }

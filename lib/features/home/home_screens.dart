@@ -540,7 +540,7 @@ class HomeScreen extends ConsumerWidget {
                   connected: s.isConnected,
                   errorLabel: s.isConnected || s.detail.isEmpty
                       ? null
-                      : 'Code: ${s.detail}',
+                      : 'Could not reach the server. Check your connection.',
                   lat: loc?.lat,
                   lng: loc?.lng),
             );

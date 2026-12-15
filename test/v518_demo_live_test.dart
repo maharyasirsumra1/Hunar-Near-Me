@@ -219,7 +219,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Live workers could not be loaded'), findsOneWidget);
-      expect(find.text('Code: timeout'), findsOneWidget);
+      expect(find.textContaining('Could not reach the server'), findsOneWidget);
       expect(find.text('No live workers yet'), findsNothing);
       await tester.scrollUntilVisible(find.text('Demo workers'), 220,
           scrollable: find.byType(Scrollable).first);
@@ -241,7 +241,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Live workers could not be loaded'), findsOneWidget);
-      expect(find.text('Code: permission-denied'), findsOneWidget);
+      expect(find.textContaining('do not have access'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Demo workers'), 220,
           scrollable: find.byType(Scrollable).first);
       await tester.pump();

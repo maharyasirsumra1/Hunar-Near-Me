@@ -177,38 +177,40 @@ class AdminCallException implements Exception {
   String toString() => message;
 }
 
-/// Plain English wording for callable failures, with a Code line.
+/// Plain English wording for callable failures, no raw codes.
 /// The server message is used when it already reads plainly;
 /// unknown codes are reported as internal, never shown raw.
 String plainCallableError(String? code, String? serverMessage) {
+  // A bare code word from the server (e.g. "internal") is not a
+  // message; never show it to the user.
+  final raw = serverMessage?.trim();
+  if (raw == null ||
+      raw.isEmpty ||
+      raw == code ||
+      const {'internal', 'unknown', 'unavailable', 'not-found'}
+          .contains(raw.toLowerCase())) {
+    serverMessage = null;
+  }
   switch (code) {
     case 'permission-denied':
-      return '${serverMessage ?? 'This account is not allowed to do that.'}'
-          '\nCode: permission-denied';
+      return '${serverMessage ?? 'This account is not allowed to do that.'}';
     case 'unauthenticated':
-      return 'Your session has expired. Please sign in again.'
-          '\nCode: unauthenticated';
+      return 'Your session has expired. Please sign in again.';
     case 'not-found':
-      return '${serverMessage ?? 'Not found on the server. Check that the functions are deployed.'}'
-          '\nCode: not-found';
+      return '${serverMessage ?? 'Not found on the server. Check that the functions are deployed.'}';
     case 'already-exists':
-      return '${serverMessage ?? 'Already exists.'}\nCode: already-exists';
+      return serverMessage ?? 'Already exists.';
     case 'resource-exhausted':
-      return 'Too many attempts. Please wait and try again.'
-          '\nCode: resource-exhausted';
+      return 'Too many attempts. Please wait and try again.';
     case 'invalid-argument':
-      return '${serverMessage ?? 'Please check the details and try again.'}'
-          '\nCode: invalid-argument';
+      return '${serverMessage ?? 'Please check the details and try again.'}';
     case 'failed-precondition':
-      return '${serverMessage ?? 'This cannot be done right now.'}'
-          '\nCode: failed-precondition';
+      return '${serverMessage ?? 'This cannot be done right now.'}';
     case 'unavailable':
     case 'deadline-exceeded':
-      return 'Could not reach the server. Check your connection and try again.'
-          '\nCode: ${code ?? 'unavailable'}';
+      return 'Could not reach the server. Check your connection and try again.';
     default:
-      return '${serverMessage ?? 'Something went wrong. Please try again.'}'
-          '\nCode: internal';
+      return '${serverMessage ?? 'Something went wrong. Please try again.'}';
   }
 }
 
@@ -279,8 +281,7 @@ Future<Map<String, dynamic>> adminDirectAction(
   String need(String key) {
     final v = data[key];
     if (v is String && v.isNotEmpty) return v;
-    throw AdminCallException(
-        'invalid-argument', 'Missing $key.\nCode: invalid-argument');
+    throw AdminCallException('invalid-argument', 'Missing $key.');
   }
 
   try {
@@ -289,12 +290,11 @@ Future<Map<String, dynamic>> adminDirectAction(
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
         if (w == null) {
-          throw AdminCallException(
-              'not-found', 'Worker not found.\nCode: not-found');
+          throw AdminCallException('not-found', 'Worker not found.');
         }
         if (!workerApprovable(w)) {
           throw AdminCallException('failed-precondition',
-              'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).\nCode: failed-precondition');
+              'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).');
         }
         // v5.1.10: an unverified fee never blocks approval. The
         // override is recorded on the worker document (feeOverride +
@@ -313,12 +313,11 @@ Future<Map<String, dynamic>> adminDirectAction(
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
         if (w == null) {
-          throw AdminCallException(
-              'not-found', 'Worker not found.\nCode: not-found');
+          throw AdminCallException('not-found', 'Worker not found.');
         }
         if (!['under_review', 'pending', 'draft'].contains(w['status'])) {
           throw AdminCallException('failed-precondition',
-              'Worker cannot be rejected from status: ${w['status'] ?? 'unknown'}.\nCode: failed-precondition');
+              'Worker cannot be rejected from status: ${w['status'] ?? 'unknown'}.');
         }
         await ref.update({
           'status': 'rejected',
@@ -331,18 +330,16 @@ Future<Map<String, dynamic>> adminDirectAction(
         final ref = db.collection('feePayments').doc(need('paymentId'));
         final p = (await ref.get()).data();
         if (p == null) {
-          throw AdminCallException(
-              'not-found', 'Payment not found.\nCode: not-found');
+          throw AdminCallException('not-found', 'Payment not found.');
         }
         if (p['status'] != 'pending') {
           throw AdminCallException('failed-precondition',
-              'Payment already ${p['status'] ?? 'processed'}.\nCode: failed-precondition');
+              'Payment already ${p['status'] ?? 'processed'}.');
         }
         final workerRef = db.collection('workers').doc('${p['workerId']}');
         final w = (await workerRef.get()).data();
         if (w == null) {
-          throw AdminCallException(
-              'not-found', 'Worker not found.\nCode: not-found');
+          throw AdminCallException('not-found', 'Worker not found.');
         }
         final batch = db.batch();
         if (fn == 'verifyPayment') {
@@ -375,12 +372,12 @@ Future<Map<String, dynamic>> adminDirectAction(
         final uid = need('uid');
         final status = need('status');
         if (status != 'active' && status != 'suspended') {
-          throw AdminCallException('invalid-argument',
-              "status must be 'active' or 'suspended'.\nCode: invalid-argument");
+          throw AdminCallException(
+              'invalid-argument', "status must be 'active' or 'suspended'.");
         }
         if (uid == me) {
-          throw AdminCallException('failed-precondition',
-              'You cannot suspend your own account.\nCode: failed-precondition');
+          throw AdminCallException(
+              'failed-precondition', 'You cannot suspend your own account.');
         }
         final batch = db.batch();
         batch.update(db.collection('users').doc(uid), {
@@ -418,17 +415,16 @@ Future<Map<String, dynamic>> adminDirectAction(
         final reason = need('reason');
         if (action != 'cancel' && action != 'forceComplete') {
           throw AdminCallException('invalid-argument',
-              "action must be 'cancel' or 'forceComplete'.\nCode: invalid-argument");
+              "action must be 'cancel' or 'forceComplete'.");
         }
         final ref = db.collection('bookings').doc(bookingId);
         final b = (await ref.get()).data();
         if (b == null) {
-          throw AdminCallException(
-              'not-found', 'Booking not found.\nCode: not-found');
+          throw AdminCallException('not-found', 'Booking not found.');
         }
         if (!['booked', 'on_the_way', 'in_progress'].contains(b['status'])) {
           throw AdminCallException('failed-precondition',
-              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.\nCode: failed-precondition');
+              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.');
         }
         final newStatus = action == 'cancel' ? 'cancelled' : 'completed';
         final batch = db.batch();
@@ -466,8 +462,8 @@ Future<Map<String, dynamic>> adminDirectAction(
       case 'adminModerateReview':
         final hidden = data['hidden'];
         if (hidden is! bool) {
-          throw AdminCallException('invalid-argument',
-              'hidden must be true or false.\nCode: invalid-argument');
+          throw AdminCallException(
+              'invalid-argument', 'hidden must be true or false.');
         }
         await db.collection('reviews').doc(need('reviewId')).update({
           'hidden': hidden,
@@ -480,8 +476,8 @@ Future<Map<String, dynamic>> adminDirectAction(
         final title = need('title');
         final body = need('body');
         if (!['all', 'customers', 'workers'].contains(segment)) {
-          throw AdminCallException('invalid-argument',
-              'This segment needs Cloud Functions. Choose all, customers or workers.\nCode: invalid-argument');
+          throw AdminCallException(
+              'invalid-argument', 'Please choose all, customers or workers.');
         }
         Query<Map<String, dynamic>> q = db.collection('users').limit(500);
         if (segment == 'customers') {
@@ -535,8 +531,8 @@ Future<Map<String, dynamic>> adminDirectAction(
               'In-app notifications sent. Push notifications need Cloud Functions (Blaze plan).',
         };
       default:
-        throw AdminCallException('not-found',
-            'This action needs Cloud Functions, which are not deployed yet (Blaze plan).\nCode: not-found');
+        throw AdminCallException(
+            'not-found', 'This action is not available yet.');
     }
   } on AdminCallException {
     rethrow;
@@ -544,13 +540,14 @@ Future<Map<String, dynamic>> adminDirectAction(
     throw AdminCallException(
         e.code,
         e.code == 'permission-denied'
-            ? 'Firestore rules refused this action. Deploy the latest firestore.rules, then try again.\nCode: permission-denied'
-            : 'Could not save to Firestore. Please try again.\nCode: ${e.code}');
+            ? 'This action was not allowed. Please sign in again as Admin and try again.'
+            : 'Could not save to Firestore. Please try again.');
   }
 }
 
-/// Callable first; when the function is not deployed (Spark plan)
-/// the same action runs as a direct rules-gated Firestore write.
+/// Callable first; when the function is not deployed (Spark plan —
+/// web reports a bare internal/unknown for a missing function) the
+/// same action runs as a direct rules-gated Firestore write.
 /// A permission/step-up refusal from a deployed function is never
 /// bypassed.
 Future<Map<String, dynamic>> adminCallableOrDirect(
@@ -558,7 +555,10 @@ Future<Map<String, dynamic>> adminCallableOrDirect(
   try {
     return await adminCallable(fn, data);
   } on AdminCallException catch (e) {
-    if ((e.code == 'not-found' || e.code == 'unavailable') &&
+    if ((e.code == 'not-found' ||
+            e.code == 'unavailable' ||
+            e.code == 'internal' ||
+            e.code == 'unknown') &&
         adminDirectActions.contains(fn)) {
       return adminDirectAction(fn, data);
     }

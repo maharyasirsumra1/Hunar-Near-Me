@@ -15,11 +15,18 @@ void logLoadError(String where, Object error) {
   if (kDebugMode) debugPrint('[$where] load failed: $error');
 }
 
-/// Short, honest label for a load failure, e.g. `Code: permission-denied`.
+/// Friendly label for a load failure; raw codes are never shown.
 String describeLoadError(Object error) {
-  if (error is FirebaseException) return 'Code: ${error.code}';
-  final text = '$error';
-  return text.length > 90 ? 'Code: ${text.substring(0, 90)}…' : 'Code: $text';
+  if (error is FirebaseException) {
+    return switch (error.code) {
+      'permission-denied' => 'You do not have access to this yet.',
+      'unavailable' ||
+      'deadline-exceeded' =>
+        'Could not reach the server. Check your connection.',
+      _ => 'Something went wrong. Please try again.',
+    };
+  }
+  return 'Something went wrong. Please try again.';
 }
 
 /// Legacy no-op for older call sites outside this scope; renders

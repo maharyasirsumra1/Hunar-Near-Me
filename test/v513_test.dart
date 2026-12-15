@@ -106,7 +106,7 @@ void main() {
     });
 
     test('specific English errors with support code line', () {
-      expect(mapProfileError('permission-denied'), contains('Firestore rules'));
+      expect(mapProfileError('permission-denied'), contains('profile'));
       expect(
           RegExp(r'[\u0600-\u06ff]')
               .hasMatch(mapProfileError('permission-denied')),
@@ -114,7 +114,7 @@ void main() {
       expect(mapProfileError('unavailable'), contains('internet'));
       final e = FirebaseException(
           plugin: 'cloud_firestore', code: 'permission-denied');
-      expect(describeProfileError(e), contains('Code: permission-denied'));
+      expect(describeProfileError(e), isNot(contains('Code:')));
       expect(errorCodeOf(FirebaseAuthException(code: 'too-many-requests')),
           'too-many-requests');
     });

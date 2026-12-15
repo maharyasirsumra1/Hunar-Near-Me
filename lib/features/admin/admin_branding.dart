@@ -27,8 +27,6 @@ import 'admin_core.dart';
 /// labelled "This device only", and the app still shows them
 /// in-app on this phone. Nothing is presented as live.
 
-String _errorCode(Object e) => e is FirebaseException ? e.code : 'internal';
-
 class AdminBrandingScreen extends ConsumerStatefulWidget {
   const AdminBrandingScreen({super.key});
   @override
@@ -49,7 +47,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
   bool _nameEdited = false;
   String? _nameError;
 
-  /// Last problem, shown in a card with its real Code: line.
+  /// Last problem, shown in a card in plain words.
   String? _error;
 
   /// Set when a save fell back to this device only.
@@ -84,8 +82,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       logLoadError('admin branding pick', e);
       if (mounted) {
         setState(() => _error =
-            'Could not open the image. Please check permission and try again.\n'
-                'Code: ${_errorCode(e)}');
+            'Could not open the image. Please check permission and try again.');
       }
     }
   }
@@ -97,7 +94,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       if (mounted) {
         setState(
             () => _error = 'This image is too large to save on this device. '
-                'Please pick a smaller logo.\nCode: image-too-large');
+                'Please pick a smaller logo.');
       }
       return false;
     }
@@ -162,8 +159,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
           _error =
               'Could not save the logo for all users. Check the server setup '
               '(Storage and Firestore rules) and your connection.'
-              '${localOk ? ' The logo is saved on this device only for now.' : ''}\n'
-              'Code: ${_errorCode(e)}';
+              '${localOk ? ' The logo is saved on this device only for now.' : ''}\n';
         });
       }
     } finally {
@@ -230,8 +226,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       if (mounted) {
         setState(() => _error =
             'Could not reset the logo for all users. Check the server setup '
-                'and your connection. This device now shows the default logo.\n'
-                'Code: ${_errorCode(e)}');
+                'and your connection. This device now shows the default logo.');
       }
     } finally {
       if (mounted) setState(() => _resetting = false);
@@ -285,8 +280,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
           _error =
               'Could not save the app name for all users. Check the server '
               'setup (Firestore rules) and your connection. The name is '
-              'saved on this device only for now.\n'
-              'Code: ${_errorCode(result.error!)}';
+              'saved on this device only for now.';
         }
       });
       adminSnack(
@@ -344,7 +338,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
           logLoadError('admin branding name reset', result.error!);
           _error = 'Could not reset the app name for all users. Check the '
               'server setup and your connection. This device now shows '
-              'the default name.\nCode: ${_errorCode(result.error!)}';
+              'the default name.';
         }
       });
       adminSnack(
