@@ -93,59 +93,59 @@ String plainAdminAuthError(Object e) {
     if (e.code == 'internal' || e.code == 'unknown') {
       return 'The Admin server function could not be reached. It is '
           'not deployed yet (Cloud Functions need the Blaze plan), so '
-          'this step cannot run.\nCode: ${e.code}';
+          'this step cannot run.';
     }
-    return e.message;
+    return e.message.split('\nCode:').first;
   }
   if (e is FirebaseAuthException) {
     switch (e.code) {
       case 'invalid-email':
-        return 'Please enter a valid admin email.\nCode: invalid-email';
+        return 'Please enter a valid admin email.';
       case 'user-not-found':
       case 'wrong-password':
       case 'invalid-credential':
-        return 'Wrong admin email or password.\nCode: invalid-credential';
+        return 'Wrong admin email or password.';
       case 'user-disabled':
-        return 'This account has been disabled.\nCode: user-disabled';
+        return 'This account has been disabled.';
       case 'weak-password':
-        return 'Password is too weak. Use at least 8 characters.\nCode: weak-password';
+        return 'Password is too weak. Use at least 8 characters.';
       case 'email-already-in-use':
         return 'An account already exists for this email. Enter its password, '
-            'or sign in from Admin login.\nCode: email-already-in-use';
+            'or sign in from Admin login.';
       case 'too-many-requests':
-        return 'Too many attempts. Please wait a while and try again.\nCode: too-many-requests';
+        return 'Too many attempts. Please wait a while and try again.';
       case 'network-request-failed':
-        return 'No internet connection. Check your connection and try again.\nCode: network-request-failed';
+        return 'No internet connection. Check your connection and try again.';
       case 'operation-not-allowed':
         return 'Email sign-in is switched off for this app in the '
             'Firebase console. Switch on Email/Password sign-in and '
-            'try again.\nCode: operation-not-allowed';
+            'try again.';
       case 'unauthorized-domain':
         return 'This website address is not in the Firebase authorized '
             'domains list yet, so Admin login cannot run here. Add '
             'this domain in Firebase console > Authentication > '
-            'Settings.\nCode: unauthorized-domain';
+            'Settings.';
       case 'invalid-api-key':
       case 'app-not-authorized':
         return 'The Firebase web configuration in this build is not '
             'valid (check the web app registration / appId in the '
-            'Firebase console).\nCode: ${e.code}';
+            'Firebase console).';
       case 'internal-error':
         return 'Firebase returned an internal error during Admin '
             'sign-in. This is usually the web app configuration '
             '(appId) or an undeployed server function. Try again; if '
             'it repeats, check the Firebase console web app '
-            'setup.\nCode: internal-error';
+            'setup.';
       default:
-        return '${e.message ?? 'Could not sign in. Please try again.'}\nCode: ${e.code}';
+        return 'Could not sign in. Please try again.';
     }
   }
   if (e is FirebaseException) {
     return 'Admin sign-in could not reach Firebase. Please try '
-        'again.\nCode: ${e.code}';
+        'again.';
   }
   return 'Something went wrong during Admin sign-in. Please try '
-      'again.\nCode: internal';
+      'again.';
 }
 
 void _cacheClaims(Map<String, dynamic>? claims, String email) {
@@ -295,7 +295,7 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
       AdminSession.totpEnrolled = false;
       adminSnack(
           context,
-          'The authenticator server is not deployed yet (Code: ${e.code}), '
+          'The authenticator server is not deployed yet, '
           'so the dashboard is opening with your password and admin '
           'role check only.');
       AdminSession.markUnlocked();
@@ -511,14 +511,14 @@ class _OwnerSetupState extends ConsumerState<OwnerSetupScreen> {
       if (!mounted) return;
       setState(() => _error = switch (e.code) {
             'permission-denied' =>
-              'Wrong setup code, or setup is already closed.\nCode: permission-denied',
+              'Wrong setup code, or setup is already closed.',
             'already-exists' ||
             'failed-precondition' =>
               'SuperAdmin has already been claimed and setup is closed. '
-                  'Sign in from Admin login.\nCode: already-exists',
+                  'Sign in from Admin login.',
             'resource-exhausted' =>
-              'Too many attempts. Please wait a while and try again.\nCode: resource-exhausted',
-            _ => e.message,
+              'Too many attempts. Please wait a while and try again.',
+            _ => 'Something went wrong. Please try again.',
           });
     } catch (e) {
       if (mounted) setState(() => _error = plainAdminAuthError(e));

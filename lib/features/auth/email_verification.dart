@@ -70,8 +70,7 @@ String mapEmailError(String? code, [String? message]) {
       return 'This e-mail address is not valid. Check it and try again.';
     case 'email-already-in-use':
     case 'credential-already-in-use':
-      return 'This e-mail is already used by another account. '
-          'Use a different e-mail.';
+      return 'This email is already registered. Please sign in instead.';
     case 'provider-already-linked':
       return 'An e-mail is already linked to this account.';
     case 'requires-recent-login':

@@ -173,7 +173,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen> {
       });
       _startOtpCooldown();
     } on EmailOtpException catch (e) {
-      if (mounted) setState(() => _error = '${e.message}\nCode: ${e.code}');
+      if (mounted) setState(() => _error = mapEmailError(e.code, e.message));
     } catch (e) {
       if (mounted) setState(() => _error = describeProfileError(e));
     } finally {
@@ -220,10 +220,10 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen> {
         _notice = syncCode == null
             ? null
             : 'Email verified by code. Profile sync is still pending; '
-                'tap Continue to enter the app.\nCode: $syncCode';
+                'tap Continue to enter the app.';
       });
     } on EmailOtpException catch (e) {
-      if (mounted) setState(() => _error = '${e.message}\nCode: ${e.code}');
+      if (mounted) setState(() => _error = mapEmailError(e.code, e.message));
     } catch (e) {
       if (mounted) setState(() => _error = describeProfileError(e));
     } finally {
@@ -412,9 +412,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen> {
       if (outcome == ProfileCreateOutcome.queued) {
         // Verified user enters the app; banner retries the sync.
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Email verified by code. Profile sync pending'
-                '${repo.lastProfileErrorCode == null ? '' : ' (Code: ${repo.lastProfileErrorCode})'}'
-                '')));
+            content: Text('Email verified by code. Profile sync pending')));
       }
       _leave();
     } catch (e) {

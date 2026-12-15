@@ -143,40 +143,36 @@ class GoogleAuthService {
 
 final googleAuthServiceProvider = Provider((ref) => GoogleAuthService());
 
-/// Plain-English, specific Google sign-in errors, always with a Code
-/// line so setup problems are diagnosable from a screenshot.
+/// Plain-English, specific Google sign-in errors,.
 String mapGoogleSignInError(Object e) {
   if (e is FirebaseAuthException) {
     switch (e.code) {
       case 'operation-not-allowed':
         return 'Google Sign-In is not switched on for this app yet. '
-            'Please use email or mobile sign-in for now.\n'
-            'Code: operation-not-allowed';
+            'Please use email or mobile sign-in for now.';
       case 'unauthorized-domain':
         return 'Google Sign-In is not allowed from this website address '
-            'yet. Please use email or mobile sign-in for now.\n'
-            'Code: unauthorized-domain';
+            'yet. Please use email or mobile sign-in for now.';
       case 'popup-blocked':
         return 'Your browser blocked the Google sign-in window. Allow '
-            'popups for this site and try again.\nCode: popup-blocked';
+            'popups for this site and try again.';
       case 'account-exists-with-different-credential':
         return 'An account already exists with this email using a '
             'different sign-in method. Log in with your email and '
-            'password instead.\n'
-            'Code: account-exists-with-different-credential';
+            'password instead.';
       case 'network-request-failed':
         return 'No internet connection. Check your connection and try '
-            'again.\nCode: network-request-failed';
+            'again.';
       case 'user-disabled':
         return 'This account has been suspended. Please contact '
-            'support.\nCode: user-disabled';
+            'support.';
       case 'invalid-credential':
       case 'invalid-idp-response':
         return 'Google sign-in could not be verified. Please try '
-            'again.\nCode: ${e.code}';
+            'again.';
       default:
         return 'Google sign-in failed. Please try again, or use email '
-            'or mobile sign-in.\nCode: ${e.code}';
+            'or mobile sign-in.';
     }
   }
   if (e is PlatformException) {
@@ -189,18 +185,17 @@ String mapGoogleSignInError(Object e) {
         detail.contains('ApiException: 12500') ||
         detail.contains('12501')) {
       return 'Google Sign-In is not set up for this app build yet. '
-          'Please use email or mobile sign-in for now.\n'
-          'Code: google-not-configured';
+          'Please use email or mobile sign-in for now.';
     }
     if (detail.contains('network_error') || detail.contains('7')) {
       return 'No internet connection. Check your connection and try '
-          'again.\nCode: network-request-failed';
+          'again.';
     }
     return 'Google sign-in failed. Please try again, or use email or '
-        'mobile sign-in.\nCode: ${e.code}';
+        'mobile sign-in.';
   }
   return 'Google sign-in failed. Please try again, or use email or '
-      'mobile sign-in.\nCode: internal';
+      'mobile sign-in.';
 }
 
 /// Shared login/register Google flow.
@@ -254,7 +249,7 @@ Future<void> handleGoogleSignIn(
     if (outcome == ProfileCreateOutcome.queued) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('Signed in with Google. Profile sync is pending'
-              '${repo.lastProfileErrorCode == null ? '' : ' (Code: ${repo.lastProfileErrorCode})'}'
+              ''
               '')));
       context.go('/home');
       return;

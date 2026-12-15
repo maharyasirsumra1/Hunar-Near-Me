@@ -172,35 +172,34 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 border: Border.all(
                     color: selected ? AppColors.primary : AppColors.border,
                     width: selected ? 2 : 1)),
-            child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Stack(children: [
-                    Image.asset(category.asset, width: 60, height: 60),
-                    if (selected)
-                      const Positioned(
-                        top: 0,
-                        right: 0,
-                        child: Icon(Icons.check_circle_rounded,
-                            size: 20, color: AppColors.primary),
-                      ),
-                  ]),
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text(category.name,
-                        maxLines: 2,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight:
-                                selected ? FontWeight.w700 : FontWeight.w500,
-                            color: selected
-                                ? AppColors.primaryPressed
-                                : AppColors.text)),
+            child:
+                Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Stack(children: [
+                Image.asset(category.asset, width: 60, height: 60),
+                if (selected)
+                  const Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Icon(Icons.check_circle_rounded,
+                        size: 20, color: AppColors.primary),
                   ),
-                ]),
+              ]),
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(category.name,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected
+                            ? AppColors.primaryPressed
+                            : AppColors.text)),
+              ),
+            ]),
           ),
         ),
       ),
@@ -510,7 +509,10 @@ class _SignupState extends State<SignupScreen> {
                             keyboard: TextInputType.emailAddress,
                             validator: Emails.errorFor),
                         const SizedBox(height: 12),
-                        Text(_worker ? 'Mobile Number' : 'Mobile Number (optional)',
+                        Text(
+                            _worker
+                                ? 'Mobile Number'
+                                : 'Mobile Number (optional)',
                             style: const TextStyle(
                                 fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 6),
@@ -518,7 +520,8 @@ class _SignupState extends State<SignupScreen> {
                             controller: _phone,
                             hint: '3XX XXXXXXX',
                             phone: true,
-                            validator: (v) => _worker || (v ?? '').trim().isNotEmpty
+                            validator: (v) => _worker ||
+                                    (v ?? '').trim().isNotEmpty
                                 ? (PhoneNumbers.isValid(v ?? '')
                                     ? null
                                     : 'Enter a valid Pakistani mobile number')
@@ -570,10 +573,16 @@ class _SignupState extends State<SignupScreen> {
                           valueListenable: _pass,
                           builder: (_, v, __) {
                             final s = v.text;
-                            Widget rule(bool ok, String label) => Row(children: [
-                                  Icon(ok ? Icons.check_circle : Icons.circle_outlined,
+                            Widget rule(bool ok, String label) =>
+                                Row(children: [
+                                  Icon(
+                                      ok
+                                          ? Icons.check_circle
+                                          : Icons.circle_outlined,
                                       size: 15,
-                                      color: ok ? AppColors.primary : AppColors.textSecondary),
+                                      color: ok
+                                          ? AppColors.primary
+                                          : AppColors.textSecondary),
                                   const SizedBox(width: 6),
                                   Text(label,
                                       style: const TextStyle(
@@ -583,11 +592,15 @@ class _SignupState extends State<SignupScreen> {
                             return Padding(
                                 padding: const EdgeInsets.only(top: 6),
                                 child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      rule(s.length >= 8, 'At least 8 characters'),
-                                      rule(RegExp(r'[A-Za-z]').hasMatch(s), 'One letter'),
-                                      rule(RegExp(r'\d').hasMatch(s), 'One number'),
+                                      rule(s.length >= 8,
+                                          'At least 8 characters'),
+                                      rule(RegExp(r'[A-Za-z]').hasMatch(s),
+                                          'One letter'),
+                                      rule(RegExp(r'\d').hasMatch(s),
+                                          'One number'),
                                     ]));
                           }),
                       const SizedBox(height: 12),
@@ -730,9 +743,8 @@ class _OtpState extends ConsumerState<OtpScreen> {
       }
     } on FirebaseAuthException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text('${mapAuthError(e.code, e.message)}\nCode: ${e.code}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(mapAuthError(e.code, e.message))));
       }
     } catch (e) {
       if (mounted) {
@@ -1193,9 +1205,8 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
       context.go('/login', extra: _phone.text);
     } on FirebaseAuthException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text('${mapAuthError(e.code, e.message)}\nCode: ${e.code}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(mapAuthError(e.code, e.message))));
       }
     } catch (e) {
       if (mounted) {

@@ -23,11 +23,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// the code backend never sets Firebase's email_verified claim, so
 /// the rules accept the recorded emailOtpVerified flag matched
 /// against the token e-mail) and the screens (specific plain-English
-/// errors with a support code line, verified users always enter).
+/// errors, verified users always enter).
 /// Sync is silent (v5.1.12): no pending banner, no retry button.
 
 /// Extracts a stable error code from any Firebase / Dart error so the
-/// UI can show "Code: permission-denied" under the friendly message.
+/// Used internally to pick a friendly message; never shown raw.
 String errorCodeOf(Object? e) {
   if (e is FirebaseAuthException) return e.code;
   if (e is FirebaseException) return e.code;
@@ -61,10 +61,8 @@ String mapProfileError(String? code) {
   }
 }
 
-/// Friendly message + small support code line, e.g.
-/// "…\nCode: permission-denied". Screenshots become diagnosable.
-String describeProfileError(Object e) =>
-    '${mapProfileError(errorCodeOf(e))}\nCode: ${errorCodeOf(e)}';
+/// Friendly message only; raw codes are never shown to the user.
+String describeProfileError(Object e) => mapProfileError(errorCodeOf(e));
 
 /// A profile that still has to be written to Firestore. Saved on the
 /// phone so a verified user can enter the app immediately and sync

@@ -97,6 +97,18 @@ String mapAuthError(String? code, [String? message]) {
     case 'email-already-in-use':
     case 'credential-already-in-use':
       return 'This number already has an account. Please log in.';
+    case 'popup-closed-by-user':
+    case 'cancelled-popup-request':
+      return 'Sign-in was cancelled. Please try again.';
+    case 'popup-blocked':
+      return 'Your browser blocked the sign-in window. Allow popups '
+          'for this site and try again.';
+    case 'account-exists-with-different-credential':
+      return 'An account already exists with this email using a '
+          'different sign-in method. Please sign in instead.';
+    case 'unauthorized-domain':
+      return 'Sign-in is not allowed from this website address yet. '
+          'Please contact support.';
     case 'provider-already-linked':
       return 'This sign-in method is already linked to your account.';
     case 'invalid-email':

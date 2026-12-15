@@ -56,10 +56,8 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
           trade: _trade);
       if (!mounted) return;
       if (outcome == ProfileCreateOutcome.queued) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Account verified ✓ Profile sync pending'
-                '${repo.lastProfileErrorCode == null ? '' : ' (Code: ${repo.lastProfileErrorCode})'}'
-                '')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Account verified ✓ Profile sync pending')));
         context.go('/home');
         return;
       }
