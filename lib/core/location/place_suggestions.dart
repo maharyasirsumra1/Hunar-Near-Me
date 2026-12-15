@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'pakistan_places.dart';
 
-/// Google-Maps-style location suggestions (v5.1.12), free, no API key.
+/// Google-Maps-style location suggestions (v5.1.13), free, no API key.
 ///
 /// Three layers, merged and deduped:
 /// 1. Built-in Pakistan dataset (cities/areas/sectors/towns) — instant
@@ -64,7 +64,7 @@ typedef SuggestionFetcher = Future<String> Function(Uri uri);
 
 Future<String> _defaultFetch(Uri uri) async {
   final res = await http.get(uri, headers: const {
-    'User-Agent': 'HunarNearMe/5.1.12 (pk.hunarnearme.hunar_near_me)',
+    'User-Agent': 'HunarNearMe/5.1.13 (pk.hunarnearme.hunar_near_me)',
     'Accept-Language': 'en',
   }).timeout(const Duration(seconds: 8));
   if (res.statusCode != 200) {
