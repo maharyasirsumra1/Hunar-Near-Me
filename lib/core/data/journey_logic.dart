@@ -143,19 +143,23 @@ Map<String, dynamic> approveWorkerFields(
 
 // ---------------------------------------------------------- role label
 
-/// Profile role label logic (v5.1.10):
+/// Profile role label logic (v5.1.20):
 ///
-/// * A privileged (owner/admin-claim) account in the private build
-///   always reads as that privileged role on its profile, even
-///   though its public profile document carries a customer/worker
-///   role. The label itself is passed in by the caller from behind
-///   the build-flavour guard, so no privileged wording is compiled
-///   into the public build.
-/// * Otherwise the current mode wins when the account holds that
-///   role: worker mode/profile reads "Worker", customer mode reads
-///   "Customer" (one account may hold both roles).
-/// * With no usable mode, a worker-only account reads "Worker";
-///   everyone else reads "Customer".
+/// * The label names how the account actually entered: a
+///   worker-registered account reads "Worker" and a
+///   customer-registered account reads "Customer", on every
+///   profile screen and after every relogin. The profile route
+///   opens in customer mode by default, so mode alone must never
+///   relabel a worker-only account as "Customer" (the reported
+///   bug), nor a customer-only account as "Worker".
+/// * An account holding BOTH roles follows the current mode:
+///   worker mode reads "Worker", customer mode reads "Customer".
+/// * "Admin" reads only inside the Admin module (mode 'admin')
+///   for a privileged account; the label itself is passed in by
+///   the caller from behind the build-flavour guard, so no
+///   privileged wording is compiled into the public build.
+/// * With no stored role yet (registration still finishing), the
+///   entry mode decides; everyone else reads "Customer".
 String profileRoleLabel({
   required Iterable<Object?> roles,
   String? mode,
@@ -164,20 +168,24 @@ String profileRoleLabel({
 }) {
   final held = roles.map((r) => '$r'.trim().toLowerCase()).toSet();
   final m = mode?.trim().toLowerCase();
-  // Current mode wins over the account's admin claim (v5.1.12):
-  // customer mode reads Customer and worker mode reads Worker even
-  // for the owner account; only Admin mode/module reads Admin.
-  if (m == 'worker') return 'Worker';
-  if (m == 'customer') return 'Customer';
-  if (isPrivilegedAccount &&
+  if (m == 'admin' &&
+      isPrivilegedAccount &&
       privilegedLabel != null &&
       privilegedLabel.isNotEmpty) {
     return privilegedLabel;
   }
-  if (held.contains('worker') && !held.contains('customer')) {
-    return 'Worker';
+  final isWorker = held.contains('worker');
+  final isCustomer = held.contains('customer');
+  // Dual-role account: the current mode decides.
+  if (isWorker && isCustomer) {
+    return m == 'worker' ? 'Worker' : 'Customer';
   }
-  return 'Customer';
+  // Single-role account: its registered role always wins over
+  // whichever mode the profile screen happened to open in.
+  if (isWorker) return 'Worker';
+  if (isCustomer) return 'Customer';
+  // No stored role yet: follow the entry mode.
+  return m == 'worker' ? 'Worker' : 'Customer';
 }
 
 /// Plain English label for a stored status value, so raw codes such

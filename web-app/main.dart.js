@@ -33413,14 +33413,15 @@ if(o!=="rejected"){p=J.e(k?n:b.h(0,m),l)
 k=p}else k=!0
 if(k)return j.$2(l,"Payment rejected")
 return j.$2("unpaid","Unpaid")},
-c7h(a,b,c,d){var s,r="Customer",q=J.f3(d,new A.btn(),t.N).kC(0),p=B.e.a5(b).toLowerCase()
-if(p==="worker")return"Worker"
-if(p==="customer")return r
-if(a)s=c.length!==0
-else s=!1
-if(s)return c
-if(q.n(0,"worker")&&!q.n(0,"customer"))return"Worker"
-return r},
+c7h(a,b,c,d){var s,r,q="Worker",p="Customer",o=J.f3(d,new A.btn(),t.N).kC(0),n=B.e.a5(b).toLowerCase(),m=!1
+if(n==="admin")if(a)m=c.length!==0
+if(m)return c
+s=o.n(0,"worker")
+r=o.n(0,"customer")
+if(s&&r)return n==="worker"?q:p
+if(s)return q
+if(r)return p
+return n==="worker"?q:p},
 y5(a){var s,r=B.e.a5(A.i(a==null?"":a)).toLowerCase()
 $label0$0:{if(""===r){s=""
 break $label0$0}if("under_review"===r){s="Under review"
@@ -34525,7 +34526,7 @@ A.a0(l,m,!0)
 m=A.bL(new A.a8(l)).gbv()
 m=m==null?null:m.a.c.a.b
 J.bT(n,"actorEmail",m)
-J.bT(n,"appVersion","5.1.19")
+J.bT(n,"appVersion","5.1.20")
 J.uZ(n,b)
 m=$.cs().cb()
 J.bT(n,"createdAt",new A.bt(m,m))
@@ -163000,7 +163001,7 @@ B.vV=new A.vf(null,null,null,null,null,null,null,null)
 B.at=new A.iN(B.N,null,null,B.vV,null)
 B.ad=new A.N(1,0.4196078431372549,0.4470588235294118,0.5019607843137255,B.i)
 B.ap=new A.A(!0,B.ad,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null)
-B.S9=new A.pF(B.ap,B.U," \xb7 Version 5.1.19",null,null,null)
+B.S9=new A.pF(B.ap,B.U," \xb7 Version 5.1.20",null,null,null)
 B.vS=new A.iN(B.N,null,null,B.S9,null)
 B.bb=new A.ai(24,24,24,24)
 B.aET=new A.L("Could not open the chat. Check permissions and server setup.",null,null,B.U,null,null,null,null,null,null)
@@ -168129,7 +168130,7 @@ B.aF2=new A.L("Pay the registration fee to the merchant account shown by admin, 
 B.aF3=new A.L("Chat messages",null,null,null,null,null,null,null,null,null)
 B.aF5=new A.L("Booking",null,null,null,null,null,null,null,null,null)
 B.My=new A.L("Suspend",null,null,null,null,null,null,null,null,null)
-B.aF7=new A.L("Version 5.1.19",null,B.ty,null,null,null,null,null,null,null)
+B.aF7=new A.L("Version 5.1.20",null,B.ty,null,null,null,null,null,null,null)
 B.aF8=new A.L("Pick any image. A square logo with a plain background looks best on the welcome, login and home screens.",null,B.nk,null,null,null,null,null,null,null)
 B.aF9=new A.L("Forward",null,null,null,null,null,null,null,null,null)
 B.aFa=new A.L("Page Not Found",null,B.aq,null,null,null,null,null,null,null)

@@ -140,7 +140,8 @@ void main() {
     test('worker mode and worker-only accounts read Worker', () {
       expect(profileRoleLabel(roles: ['customer', 'worker'], mode: 'worker'),
           'Worker');
-      expect(profileRoleLabel(roles: ['worker'], mode: 'customer'), 'Customer');
+      expect(profileRoleLabel(roles: ['worker'], mode: 'customer'), 'Worker');
+      expect(profileRoleLabel(roles: ['customer'], mode: 'worker'), 'Customer');
       expect(profileRoleLabel(roles: ['worker']), 'Worker');
     });
 
