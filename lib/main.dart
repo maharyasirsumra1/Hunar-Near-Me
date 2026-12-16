@@ -139,33 +139,87 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
-    final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+    // Reference-style splash (v5.1.29): deep-green gradient hero,
+    // own mascot logo on a white rounded card, app name + tagline
+    // in white, trust badges, slim loading bar. Same look in
+    // light/dark so there is no flash into the landing screen.
     return Scaffold(
-      backgroundColor: dark ? const Color(0xFF0B1F16) : const Color(0xFFF3FAF5),
-      body: Center(
-          child: FadeTransition(
-        opacity: _c,
-        child: ScaleTransition(
-          scale: Tween(begin: .82, end: 1.0)
-              .animate(CurvedAnimation(parent: _c, curve: Curves.easeOutBack)),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const BrandingLogo(size: 128),
-            const SizedBox(height: 18),
-            BrandingAppName(
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    color: dark ? Colors.white : const Color(0xFF0A5C35))),
-            const SizedBox(height: 8),
-            Text('Skilled help near you',
-                style: TextStyle(
-                    color: dark ? Colors.white70 : const Color(0xFF6B7280))),
-            const SizedBox(height: 28),
-            const SizedBox(width: 44, child: LinearProgressIndicator()),
-          ]),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF0A5C35), Color(0xFF063D23)],
+          ),
         ),
-      )),
+        child: Center(
+            child: FadeTransition(
+          opacity: _c,
+          child: ScaleTransition(
+            scale: Tween(begin: .82, end: 1.0).animate(
+                CurvedAnimation(parent: _c, curve: Curves.easeOutBack)),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(32),
+                  boxShadow: const [
+                    BoxShadow(
+                        color: Colors.black26,
+                        blurRadius: 24,
+                        offset: Offset(0, 10)),
+                  ],
+                ),
+                child: const BrandingLogo(size: 128),
+              ),
+              const SizedBox(height: 24),
+              const BrandingAppName(
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white)),
+              const SizedBox(height: 8),
+              const Text('Find trusted skilled professionals near you',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70, fontSize: 15)),
+              const SizedBox(height: 20),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                _splashBadge(Icons.verified_outlined, 'Local Experts'),
+                const SizedBox(width: 10),
+                _splashBadge(Icons.star_outline, 'Trusted Reviews'),
+              ]),
+              const SizedBox(height: 36),
+              const SizedBox(
+                width: 120,
+                child: LinearProgressIndicator(
+                  color: Colors.white,
+                  backgroundColor: Colors.white24,
+                ),
+              ),
+            ]),
+          ),
+        )),
+      ),
     );
   }
+
+  Widget _splashBadge(IconData icon, String label) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: .14),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Colors.white30),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 16, color: Colors.white),
+          const SizedBox(width: 6),
+          Text(label,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600)),
+        ]),
+      );
 }
