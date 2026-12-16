@@ -543,6 +543,70 @@ class _WaitingState extends State<WaitingScreen> {
     super.dispose();
   }
 
+  Future<void> _editRequest(BuildContext context, Map<String, dynamic> m,
+      {bool fareOnly = false}) async {
+    final price = TextEditingController(
+        text: '${((m['proposedPrice'] as num?) ?? 0).toInt()}');
+    final desc = TextEditingController(text: '${m['description'] ?? ''}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(fareOnly ? 'Change fare' : 'Edit request'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (!fareOnly) ...[
+            TextField(
+                controller: desc,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Description')),
+            const SizedBox(height: 12),
+          ],
+          TextField(
+              controller: price,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Your price (Rs.)')),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final value = int.tryParse(price.text.trim()) ?? 0;
+    if (value < 100 ||
+        value > 5000 ||
+        (!fareOnly && desc.text.trim().length < 10)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Enter a price from Rs. 100 to Rs. 5,000 and a clear description.')));
+      return;
+    }
+    try {
+      await FirebaseFirestore.instance
+          .collection('requests')
+          .doc(widget.requestId)
+          .update({
+        'proposedPrice': value,
+        if (!fareOnly) 'description': desc.text.trim(),
+      });
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Request updated.')));
+      }
+    } catch (e) {
+      logLoadError('edit request', e);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Request could not be updated yet. Please try again.')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -648,6 +712,23 @@ class _WaitingState extends State<WaitingScreen> {
                         label: 'View offers',
                         onPressed: () => context
                             .push('/request/${widget.requestId}/offers')),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(
+                          child: OutlineButtonX(
+                              label: 'Change fare',
+                              onPressed: expired
+                                  ? null
+                                  : () => _editRequest(context, m,
+                                      fareOnly: true))),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: OutlineButtonX(
+                              label: 'Edit request',
+                              onPressed: expired
+                                  ? null
+                                  : () => _editRequest(context, m))),
+                    ]),
                     const SizedBox(height: 10),
                     OutlineButtonX(
                         label: 'Cancel request',

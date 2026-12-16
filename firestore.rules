@@ -383,6 +383,17 @@ service cloud.firestore {
         && request.resource.data.status == 'cancelled'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'cancelReason', 'cancelledAt']);
+      // While open, the customer may change fare / edit description
+      // (reference parity); nothing else may move.
+      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+        && resource.data.status in ['open', 'offered']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['proposedPrice', 'description'])
+        && request.resource.data.get('proposedPrice', 0) is number
+        && request.resource.data.get('proposedPrice', 0) >= 100
+        && request.resource.data.get('proposedPrice', 0) <= 5000
+        && request.resource.data.get('description', '') is string
+        && request.resource.data.get('description', '').size() >= 10;
       // Customer accepts an offer: request becomes booked (batch with the
       // booking create + offer accept below).
       allow update: if signedIn() && resource.data.customerId == request.auth.uid
