@@ -7,8 +7,8 @@ void main() {
         me: 'worker1', otherUid: 'cust1', customerId: 'cust1', workerId: 'worker1');
     final legacy = legacyChatDocShape(full);
     expect(legacy.containsKey('presence'), isFalse);
-    expect(legacy.containsKey('participantIds'), isFalse);
-    expect(legacy.containsKey('participantPhotos'), isFalse);
+    expect(legacy['participantIds'], legacy['participants']);
+    expect(legacy.containsKey('participantPhotos'), isTrue);
     expect(legacy['participants'], ['cust1', 'worker1']);
     expect(legacy['customerId'], 'cust1');
     expect(legacy['workerId'], 'worker1');

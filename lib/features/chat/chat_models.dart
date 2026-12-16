@@ -56,26 +56,60 @@ Map<String, dynamic> chatDocShape({
   };
 }
 
-/// Minimal shape accepted by older deployed Firestore rules (before
-/// presence/participantIds/photo fields were whitelisted). Used as a
-/// fallback when creating a room is permission-denied, so a booking
-/// participant is never locked out of their own chat.
+/// Shape accepted by the older deployed Firestore rules (published
+/// before the v5.1.23 presence field). Those rules whitelist every
+/// field of the full shape EXCEPT `presence`, and they REQUIRE
+/// `participantIds` to equal `participants` — stripping it (the
+/// v5.1.26 fallback) made every room create permission-denied, so
+/// the room never existed and every message failed. Keep
+/// participantIds and participantPhotos; drop only presence.
 Map<String, dynamic> legacyChatDocShape(Map<String, dynamic> full) {
-  final out = Map<String, dynamic>.from(full)
-    ..remove('presence')
-    ..remove('participantIds')
-    ..remove('participantPhotos');
+  final out = Map<String, dynamic>.from(full)..remove('presence');
   return out;
 }
 
-/// Oldest deployed-rules shape: only the identity + live-state fields
-/// every rules version has whitelisted. Last fallback so a booking
-/// participant can always create/open their room (v5.1.27).
+/// Smallest shape the deployed rules accept: identity fields
+/// (participantIds included — the rules require it to equal
+/// participants) plus the live-state fields. Last fallback so a
+/// booking participant can always create/open their room.
 Map<String, dynamic> minimalChatDocShape(Map<String, dynamic> full) {
   const keep = {
-    'participants', 'customerId', 'workerId', 'lastMessage',
-    'lastSenderId', 'unreadCounts', 'pinnedBy', 'mutedBy',
-    'archivedBy', 'createdAt', 'updatedAt', 'lastMessageAt',
+    'participants', 'participantIds', 'customerId', 'workerId',
+    'lastMessage', 'lastSenderId', 'unreadCounts', 'pinnedBy',
+    'mutedBy', 'archivedBy', 'blockedBy', 'typing', 'createdAt',
+    'updatedAt', 'lastMessageAt',
+  };
+  return Map.fromEntries(full.entries.where((e) => keep.contains(e.key)));
+}
+
+/// Message shape for the older deployed rules, whose whitelist
+/// predates chatId/receiverId/status/isEdited/isDeletedForEveryone/
+/// audioUrl/duration/mediaData. Voice keeps its base64 payload in
+/// mediaUrl (a data URI), so it still plays on the receiver.
+Map<String, dynamic> legacyMessageDocShape(Map<String, dynamic> full) {
+  return Map.of(full)
+    ..removeWhere((k, _) => const {
+          'chatId',
+          'receiverId',
+          'status',
+          'isEdited',
+          'isDeletedForEveryone',
+          'audioUrl',
+          'duration',
+          'mediaData',
+        }.contains(k));
+}
+
+/// Smallest message shape every deployed rules version accepts.
+/// Keeps the receipt/delete lists so ticks and delete-for-me keep
+/// working, and the media fields so voice notes still play.
+Map<String, dynamic> minimalMessageDocShape(Map<String, dynamic> full) {
+  const keep = {
+    'senderId', 'type', 'text', 'mediaUrl', 'mediaPath', 'mediaName',
+    'mediaSize', 'mediaMime', 'durationMs', 'lat', 'lng',
+    'locationLabel', 'reactions', 'starredBy', 'deletedFor',
+    'deletedForEveryone', 'deliveredTo', 'readBy', 'forwarded',
+    'clientId',
   };
   return Map.fromEntries(full.entries.where((e) => keep.contains(e.key)));
 }

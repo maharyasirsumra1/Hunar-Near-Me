@@ -148,7 +148,11 @@ Future<void> ensureChatRoom({
     'lastMessageAt': FieldValue.serverTimestamp(),
   };
   Object? lastError;
-  for (final shape in [doc, legacyChatDocShape(doc), minimalChatDocShape(doc)]) {
+  // Legacy shape first: it is valid under BOTH the older deployed
+  // rules and the updated rules (presence is optional there), so
+  // the room creates on the first try either way. Minimal is the
+  // last resort if a photo entry ever fails validation.
+  for (final shape in [legacyChatDocShape(doc), minimalChatDocShape(doc)]) {
     try {
       await ref.set(shape).timeout(limit);
       return;
@@ -671,52 +675,70 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             .firstWhere((p) => p != me, orElse: () => '') as String;
       } catch (_) {}
     }
-    var fullShape = {
+    final fullShape = {
       ...shape,
       'chatId': widget.chatId,
       'receiverId': _otherUid
     };
     final msgRef = _chatRef.collection('messages').doc('${shape['clientId']}');
+    // The message create stands alone (v5.1.28): coupling it to the
+    // room-summary update in one transaction meant any denial of
+    // the summary update (older rules, odd room shape) killed the
+    // message itself — "Not sent" on a healthy connection. Shapes
+    // fall back full -> legacy -> minimal for the older deployed
+    // rules; the summary update afterwards is best-effort.
     var created = false;
-    Future<void> attempt() async {
-      created = false;
-      await _db.runTransaction((tx) async {
-        final existing = await tx.get(msgRef);
-        if (existing.exists) return;
+    Object? lastError;
+    for (final attemptShape in [
+      fullShape,
+      legacyMessageDocShape(fullShape),
+      minimalMessageDocShape(fullShape),
+    ]) {
+      try {
+        // Dedupe check is best-effort: reading a not-yet-existing
+        // message can itself be denied under participant rules,
+        // and that must not block the create below.
+        var alreadyThere = false;
+        try {
+          alreadyThere = (await msgRef.get().timeout(
+                  const Duration(seconds: 12)))
+              .exists;
+        } catch (_) {}
+        if (alreadyThere) {
+          created = false;
+          lastError = null;
+          break;
+        }
+        await msgRef
+            .set({...attemptShape, 'createdAt': FieldValue.serverTimestamp()})
+            .timeout(const Duration(seconds: 12));
         created = true;
-        tx.set(
-            msgRef, {...fullShape, 'createdAt': FieldValue.serverTimestamp()});
-        tx.update(_chatRef, {
-          'lastMessage': preview,
-          'lastSenderId': me,
-          'lastMessageAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-          if (_otherUid.isNotEmpty)
-            'unreadCounts.$_otherUid': FieldValue.increment(1),
-        });
-      }).timeout(const Duration(seconds: 12));
+        lastError = null;
+        break;
+      } on FirebaseException catch (e) {
+        lastError = e;
+        if (e.code != 'permission-denied') rethrow;
+        // Older deployed rules rejected this shape; try the next.
+      }
     }
-
-    try {
-      await attempt();
-    } on FirebaseException catch (e) {
-      if (e.code != 'permission-denied') rethrow;
-      // Older deployed rules: retry with the legacy shape so chat
-      // never breaks before updated rules are published.
-      fullShape = Map.of(fullShape)
-        ..removeWhere((k, _) => const {
-              'chatId',
-              'receiverId',
-              'status',
-              'isEdited',
-              'isDeletedForEveryone',
-              'audioUrl',
-              'duration',
-              'mediaData'
-            }.contains(k));
-      await attempt();
-    }
+    if (lastError != null) throw lastError;
     if (!created) return;
+    try {
+      await _chatRef.update({
+        'lastMessage': preview.length > 4000
+            ? preview.substring(0, 4000)
+            : preview,
+        'lastSenderId': me,
+        'lastMessageAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (_otherUid.isNotEmpty)
+          'unreadCounts.$_otherUid': FieldValue.increment(1),
+      }).timeout(const Duration(seconds: 12));
+    } catch (e) {
+      // Message is saved and live for both sides; only the inbox
+      // preview/unread badge lags. Never fail the send for this.
+      logLoadError('chat summary update', e);
+    }
     // Notify the other participant live (in-app banner + centre;
     // their stored FCM token is ready for a server push).
     if (_otherUid.isNotEmpty) {
@@ -950,9 +972,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       _posSub = _play.onPositionChanged.listen((d) {
         if (mounted) setState(() => _playPos = d);
       });
-      if (m.mediaData != null && m.mediaData!.contains(',')) {
+      // Voice payload may sit in mediaData (new rules) or as a
+      // data URI in mediaUrl (older deployed rules reject
+      // mediaData); both must play on the receiver.
+      final dataUri = (m.mediaData != null && m.mediaData!.contains(','))
+          ? m.mediaData
+          : (m.mediaUrl != null && m.mediaUrl!.startsWith('data:'))
+              ? m.mediaUrl
+              : null;
+      if (dataUri != null) {
         await _play
-            .play(BytesSource(base64Decode(m.mediaData!.split(',').last)));
+            .play(BytesSource(base64Decode(dataUri.split(',').last)));
       } else if (m.mediaUrl != null && !m.mediaUrl!.startsWith('data:')) {
         await _play.play(UrlSource(m.mediaUrl!));
       } else if (m.localPath != null) {
