@@ -56,6 +56,18 @@ Map<String, dynamic> chatDocShape({
   };
 }
 
+/// Minimal shape accepted by older deployed Firestore rules (before
+/// presence/participantIds/photo fields were whitelisted). Used as a
+/// fallback when creating a room is permission-denied, so a booking
+/// participant is never locked out of their own chat.
+Map<String, dynamic> legacyChatDocShape(Map<String, dynamic> full) {
+  final out = Map<String, dynamic>.from(full)
+    ..remove('presence')
+    ..remove('participantIds')
+    ..remove('participantPhotos');
+  return out;
+}
+
 const chatMessageTypes = [
   'text',
   'image',

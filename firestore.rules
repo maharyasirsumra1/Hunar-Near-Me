@@ -567,7 +567,7 @@ service cloud.firestore {
                .hasOnly(d.get('participants', []))
           && d.get('typing', {}).keys().hasOnly(d.get('participants', []));
       }
-      allow read: if isParticipant(resource.data) || hasModule('support');
+      allow read: if resource == null || isParticipant(resource.data) || hasModule('support');
       allow create: if contactVerified()
         && request.resource.data.keys().hasOnly([
              'participants', 'participantIds', 'participantNames',

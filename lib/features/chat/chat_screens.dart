@@ -67,8 +67,18 @@ Future<void> openChat(BuildContext context, String otherUid,
   try {
     await LocalProfile.instance.syncWithFirestore();
     final ref = _db.collection('chats').doc(chatId);
-    final snap = await ref.get();
-    if (!snap.exists) {
+    // A not-yet-created room reads as permission-denied under rules
+    // that check participants on resource.data (null for a missing
+    // doc). That must mean "create it", never "no access" — this was
+    // the Booking -> Chat lockout for first-time chats.
+    DocumentSnapshot<Map<String, dynamic>>? snap;
+    try {
+      snap = await ref.get();
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied' && e.code != 'not-found') rethrow;
+      snap = null;
+    }
+    if (snap == null || !snap.exists) {
       // Roles: from the booking when there is one (a worker opening
       // the chat first must not be recorded as the customer);
       // otherwise the other side is the worker (profile/offer entry).
@@ -101,7 +111,7 @@ Future<void> openChat(BuildContext context, String otherUid,
         final w = await _db.collection('workers').doc(otherUid).get();
         otherPhoto = w.data()?['photoData'] as String?;
       } catch (_) {}
-      await ref.set({
+      final doc = <String, dynamic>{
         ...chatDocShape(
             me: me,
             otherUid: otherUid,
@@ -116,9 +126,30 @@ Future<void> openChat(BuildContext context, String otherUid,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
         'lastMessageAt': FieldValue.serverTimestamp(),
-      });
+      };
+      try {
+        await ref.set(doc);
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        // Older deployed rules reject newer fields (presence,
+        // participantIds, photos). Retry with the legacy shape; if
+        // the room already exists for these participants the set is
+        // an update and may still be denied — then just open it.
+        try {
+          await ref.set(legacyChatDocShape(doc));
+        } on FirebaseException catch (e2) {
+          if (e2.code != 'permission-denied') rethrow;
+          DocumentSnapshot<Map<String, dynamic>>? check;
+          try {
+            check = await ref.get();
+          } catch (_) {
+            check = null;
+          }
+          if (check == null || !check.exists) rethrow;
+        }
+      }
     }
-    if (snap.exists) {
+    if (snap != null && snap.exists) {
       // Keep my name/photo entry current for the other side.
       final photos = (snap.data()?['participantPhotos'] as Map?) ?? const {};
       final mine = LocalProfile.instance.photoDataFor(me) ?? '';
