@@ -41,9 +41,11 @@ String? get _uid =>
 void _snack(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
 
-/// Opens (or creates) the private 1-to-1 room between the signed-in
-/// user and [otherUid] (FR-CHAT-01). Deterministic id = no duplicate
-/// rooms. Only real registered users can be chatted with.
+/// Opens the private 1-to-1 room between the signed-in user and
+/// [otherUid] (FR-CHAT-01). Navigation is immediate (v5.1.27): the
+/// room screen opens on the tap and creates/loads the Firestore room
+/// in the background, so a slow profile sync or room write can never
+/// make the Chat button look dead.
 Future<void> openChat(BuildContext context, String otherUid,
     {String otherName = '', String? bookingId, String? requestId}) async {
   if (!firebaseReady) {
@@ -64,106 +66,104 @@ Future<void> openChat(BuildContext context, String otherUid,
     return;
   }
   final chatId = chatIdForPair(me, otherUid);
+  context.push('/chat/$chatId', extra: {
+    'otherUid': otherUid,
+    'otherName': otherName,
+    if (bookingId != null) 'bookingId': bookingId,
+    if (requestId != null) 'requestId': requestId,
+  });
+}
+
+/// Creates the room if missing (full shape, then legacy, then minimal
+/// for older deployed rules). Every network step is time-boxed so the
+/// room screen can show Retry instead of hanging forever.
+Future<void> ensureChatRoom({
+  required String chatId,
+  required String otherUid,
+  String otherName = '',
+  String? bookingId,
+  String? requestId,
+}) async {
+  final me = _uid;
+  if (me == null || otherUid.isEmpty || me == otherUid) return;
+  const limit = Duration(seconds: 10);
+  // Profile sync is best-effort here; never block the room on it.
   try {
-    await LocalProfile.instance.syncWithFirestore();
-    final ref = _db.collection('chats').doc(chatId);
-    // A not-yet-created room reads as permission-denied under rules
-    // that check participants on resource.data (null for a missing
-    // doc). That must mean "create it", never "no access" — this was
-    // the Booking -> Chat lockout for first-time chats.
-    DocumentSnapshot<Map<String, dynamic>>? snap;
-    try {
-      snap = await ref.get();
-    } on FirebaseException catch (e) {
-      if (e.code != 'permission-denied' && e.code != 'not-found') rethrow;
-      snap = null;
-    }
-    if (snap == null || !snap.exists) {
-      // Roles: from the booking when there is one (a worker opening
-      // the chat first must not be recorded as the customer);
-      // otherwise the other side is the worker (profile/offer entry).
-      var customerId = me;
-      var workerId = otherUid;
-      if (bookingId != null) {
-        try {
-          final booking = await _db.collection('bookings').doc(bookingId).get();
-          final b = booking.data();
-          if (b?['customerId'] is String && b?['workerId'] is String) {
-            customerId = b!['customerId'] as String;
-            workerId = b['workerId'] as String;
-          }
-        } catch (_) {}
-      } else if (requestId != null) {
-        // Worker opening chat from a customer request: the request's
-        // customerId is the customer, I am the worker — never swap.
-        try {
-          final req = await _db.collection('requests').doc(requestId).get();
-          final cid = req.data()?['customerId'];
-          if (cid is String && cid.isNotEmpty) {
-            customerId = cid;
-            workerId = cid == me ? otherUid : me;
-          }
-        } catch (_) {}
-      }
-      // Other side's synced photo from their public worker doc.
-      String? otherPhoto;
-      try {
-        final w = await _db.collection('workers').doc(otherUid).get();
-        otherPhoto = w.data()?['photoData'] as String?;
-      } catch (_) {}
-      final doc = <String, dynamic>{
-        ...chatDocShape(
-            me: me,
-            otherUid: otherUid,
-            myName: LocalProfile.instance.name,
-            otherName: otherName,
-            myPhotoData: LocalProfile.instance.photoDataFor(me),
-            otherPhotoData: otherPhoto,
-            requestId: requestId,
-            bookingId: bookingId,
-            customerId: customerId,
-            workerId: workerId),
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-        'lastMessageAt': FieldValue.serverTimestamp(),
-      };
-      try {
-        await ref.set(doc);
-      } on FirebaseException catch (e) {
-        if (e.code != 'permission-denied') rethrow;
-        // Older deployed rules reject newer fields (presence,
-        // participantIds, photos). Retry with the legacy shape; if
-        // the room already exists for these participants the set is
-        // an update and may still be denied — then just open it.
-        try {
-          await ref.set(legacyChatDocShape(doc));
-        } on FirebaseException catch (e2) {
-          if (e2.code != 'permission-denied') rethrow;
-          DocumentSnapshot<Map<String, dynamic>>? check;
-          try {
-            check = await ref.get();
-          } catch (_) {
-            check = null;
-          }
-          if (check == null || !check.exists) rethrow;
-        }
-      }
-    }
-    if (snap != null && snap.exists) {
-      // Keep my name/photo entry current for the other side.
-      final photos = (snap.data()?['participantPhotos'] as Map?) ?? const {};
-      final mine = LocalProfile.instance.photoDataFor(me) ?? '';
-      if (photos[me] != mine) {
-        try {
-          await ref.update({'participantPhotos.$me': mine});
-        } catch (_) {}
-      }
-    }
-    if (context.mounted) context.push('/chat/$chatId');
-  } catch (e) {
-    logLoadError('openChat', e);
-    if (context.mounted) _snack(context, chatErrorMessage(e));
+    await LocalProfile.instance.syncWithFirestore().timeout(limit);
+  } catch (_) {}
+  final ref = _db.collection('chats').doc(chatId);
+  DocumentSnapshot<Map<String, dynamic>>? snap;
+  try {
+    snap = await ref.get().timeout(limit);
+  } on FirebaseException catch (e) {
+    if (e.code != 'permission-denied' && e.code != 'not-found') rethrow;
+    snap = null; // missing room reads denied under participant rules
   }
+  if (snap != null && snap.exists) return;
+  var customerId = me;
+  var workerId = otherUid;
+  if (bookingId != null) {
+    try {
+      final b =
+          (await _db.collection('bookings').doc(bookingId).get().timeout(limit))
+              .data();
+      if (b?['customerId'] is String && b?['workerId'] is String) {
+        customerId = b!['customerId'] as String;
+        workerId = b['workerId'] as String;
+      }
+    } catch (_) {}
+  } else if (requestId != null) {
+    try {
+      final req = await _db
+          .collection('requests')
+          .doc(requestId)
+          .get()
+          .timeout(limit);
+      final cid = req.data()?['customerId'];
+      if (cid is String && cid.isNotEmpty) {
+        customerId = cid;
+        workerId = cid == me ? otherUid : me;
+      }
+    } catch (_) {}
+  }
+  String? otherPhoto;
+  try {
+    final w = await _db.collection('workers').doc(otherUid).get().timeout(limit);
+    otherPhoto = w.data()?['photoData'] as String?;
+  } catch (_) {}
+  final doc = <String, dynamic>{
+    ...chatDocShape(
+        me: me,
+        otherUid: otherUid,
+        myName: LocalProfile.instance.name,
+        otherName: otherName,
+        myPhotoData: LocalProfile.instance.photoDataFor(me),
+        otherPhotoData: otherPhoto,
+        requestId: requestId,
+        bookingId: bookingId,
+        customerId: customerId,
+        workerId: workerId),
+    'createdAt': FieldValue.serverTimestamp(),
+    'updatedAt': FieldValue.serverTimestamp(),
+    'lastMessageAt': FieldValue.serverTimestamp(),
+  };
+  Object? lastError;
+  for (final shape in [doc, legacyChatDocShape(doc), minimalChatDocShape(doc)]) {
+    try {
+      await ref.set(shape).timeout(limit);
+      return;
+    } on FirebaseException catch (e) {
+      lastError = e;
+      if (e.code != 'permission-denied') rethrow;
+      // Room may already exist (created by the other side): then the
+      // set was an update and denied, but the room is openable.
+      try {
+        final check = await ref.get().timeout(limit);
+        if (check.exists) return;
+      } catch (_) {}
+    }
+  }
+  throw lastError ?? StateError('chat room could not be created');
 }
 
 // ---------------------------------------------------------------- inbox
@@ -490,8 +490,18 @@ class _QueuedMedia {
 /// SCR-075 Chat room: text/emoji, media, voice, location, reply, react,
 /// delete, ticks, typing, block/report (FR-CHAT-02..11, 14, 19).
 class ChatRoomScreen extends StatefulWidget {
-  const ChatRoomScreen({super.key, required this.chatId});
+  const ChatRoomScreen(
+      {super.key,
+      required this.chatId,
+      this.otherUid = '',
+      this.otherName = '',
+      this.bookingId,
+      this.requestId});
   final String chatId;
+  final String otherUid;
+  final String otherName;
+  final String? bookingId;
+  final String? requestId;
   @override
   State<ChatRoomScreen> createState() => _ChatRoomState();
 }
@@ -523,12 +533,46 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   StreamSubscription<Duration>? _posSub;
   Timer? _typingTimer;
   bool _typingSent = false;
+  bool _ensuring = false;
+  String? _ensureError;
+  Future<void>? _ensureFuture;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _markReadAndDelivered());
+    if (widget.otherUid.isNotEmpty) _otherUid = widget.otherUid;
+    if (widget.otherName.isNotEmpty) _otherName = widget.otherName;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _ensureRoom();
+      _markReadAndDelivered();
+    });
+  }
+
+  Future<void> _ensureRoom() {
+    if (widget.otherUid.isEmpty) return Future.value();
+    if (_ensuring && _ensureFuture != null) return _ensureFuture!;
+    setState(() {
+      _ensuring = true;
+      _ensureError = null;
+    });
+    _ensureFuture = ensureChatRoom(
+      chatId: widget.chatId,
+      otherUid: widget.otherUid,
+      otherName: widget.otherName,
+      bookingId: widget.bookingId,
+      requestId: widget.requestId,
+    ).then((_) {
+      if (mounted) setState(() => _ensuring = false);
+    }).catchError((Object e) {
+      logLoadError('ensure chat room', e);
+      if (mounted) {
+        setState(() {
+          _ensuring = false;
+          _ensureError = chatErrorMessage(e);
+        });
+      }
+    });
+    return _ensureFuture!;
   }
 
   @override
@@ -701,6 +745,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     }
     _ctrl.clear();
     final reply = _replyTo;
+    await _ensureRoom();
     setState(() => _replyTo = null);
     try {
       await _sendReal(
@@ -1569,10 +1614,20 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       builder: (context, chatSnap) {
         if (chatSnap.hasError) {
           logLoadError('chat room', chatSnap.error!);
+          if (_ensuring) {
+            return const Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 12),
+              Text('Opening chat…'),
+            ]));
+          }
           return FriendlyEmpty(
             icon: Icons.cloud_off_outlined,
             title: 'Chat could not be loaded',
-            subtitle: chatErrorMessage(chatSnap.error!),
+            subtitle: _ensureError ?? chatErrorMessage(chatSnap.error!),
+            actionLabel: widget.otherUid.isEmpty ? null : 'Try again',
+            onAction: widget.otherUid.isEmpty ? null : _ensureRoom,
           );
         }
         final cm = chatSnap.data?.data();
@@ -1630,6 +1685,23 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               ),
             Expanded(child: _messagesStream()),
           ]);
+        }
+        if (_ensuring) {
+          return const Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text('Opening chat…'),
+          ]));
+        }
+        if (_ensureError != null) {
+          return FriendlyEmpty(
+            icon: Icons.cloud_off_outlined,
+            title: 'Chat could not be opened',
+            subtitle: _ensureError!,
+            actionLabel: 'Try again',
+            onAction: _ensureRoom,
+          );
         }
         return _messagesStream();
       },

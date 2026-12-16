@@ -238,7 +238,16 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(path: '/chats', builder: (_, __) => const ChatInboxScreen()),
       GoRoute(
           path: '/chat/:id',
-          builder: (_, s) => ChatRoomScreen(chatId: s.pathParameters['id']!)),
+          builder: (_, s) {
+            final extra = s.extra as Map? ?? const {};
+            return ChatRoomScreen(
+              chatId: s.pathParameters['id']!,
+              otherUid: '${extra['otherUid'] ?? ''}',
+              otherName: '${extra['otherName'] ?? ''}',
+              bookingId: extra['bookingId'] as String?,
+              requestId: extra['requestId'] as String?,
+            );
+          }),
       GoRoute(path: '/profile', builder: (_, state) => ProfileScreen(mode: state.uri.queryParameters['mode'])),
       GoRoute(
           path: '/edit-profile', builder: (_, __) => const EditProfileScreen()),

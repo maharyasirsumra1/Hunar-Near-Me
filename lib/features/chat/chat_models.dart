@@ -68,6 +68,18 @@ Map<String, dynamic> legacyChatDocShape(Map<String, dynamic> full) {
   return out;
 }
 
+/// Oldest deployed-rules shape: only the identity + live-state fields
+/// every rules version has whitelisted. Last fallback so a booking
+/// participant can always create/open their room (v5.1.27).
+Map<String, dynamic> minimalChatDocShape(Map<String, dynamic> full) {
+  const keep = {
+    'participants', 'customerId', 'workerId', 'lastMessage',
+    'lastSenderId', 'unreadCounts', 'pinnedBy', 'mutedBy',
+    'archivedBy', 'createdAt', 'updatedAt', 'lastMessageAt',
+  };
+  return Map.fromEntries(full.entries.where((e) => keep.contains(e.key)));
+}
+
 const chatMessageTypes = [
   'text',
   'image',

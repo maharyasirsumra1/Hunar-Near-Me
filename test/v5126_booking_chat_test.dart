@@ -13,4 +13,14 @@ void main() {
     expect(legacy['customerId'], 'cust1');
     expect(legacy['workerId'], 'worker1');
   });
+
+  test('minimal chat shape keeps only identity/live fields', () {
+    final full = chatDocShape(
+        me: 'cust1', otherUid: 'worker1', bookingId: 'b1');
+    final minimal = minimalChatDocShape(full);
+    expect(minimal['participants'], ['cust1', 'worker1']);
+    expect(minimal.containsKey('bookingId'), isFalse);
+    expect(minimal.containsKey('participantNames'), isFalse);
+    expect(minimal.containsKey('presence'), isFalse);
+  });
 }
