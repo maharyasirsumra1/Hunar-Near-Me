@@ -24,6 +24,21 @@ import '../profile/local_profile.dart';
 
 export 'auth_repository.dart' show authRepoProvider;
 
+/// Reference-visible trades (same-to-same landing/registration surface).
+/// Extra backend categories stay available elsewhere in the app.
+const referenceTradeNames = <String>{
+  'Electrician',
+  'Plumber',
+  'AC Repair',
+  'Mechanic',
+  'Painter',
+  'Carpenter',
+  'Cleaning',
+  'Tailor',
+  'Cook',
+  'Gardener',
+};
+
 /// SCR-001 Welcome and roles
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
@@ -261,7 +276,8 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 crossAxisSpacing: 10,
                 childAspectRatio: 0.92,
                 children: [
-                  for (final category in fallbackCategories)
+                  for (final category in fallbackCategories
+                      .where((c) => referenceTradeNames.contains(c.name)))
                     _categoryCard(category),
                 ],
               ),
@@ -435,7 +451,7 @@ class _SignupState extends State<SignupScreen> {
                                 const SizedBox(height: 4),
                                 Text(
                                     _worker
-                                        ? 'Showcase your skills and get more work'
+                                        ? 'Showcase your skills and get hired by customers near you.'
                                         : 'Find trusted skilled professionals near you',
                                     style: const TextStyle(
                                         color: AppColors.textSecondary,
@@ -619,26 +635,45 @@ class _SignupState extends State<SignupScreen> {
                               : 'Passwords do not match'),
                       if (_worker) ...[
                         const SizedBox(height: 12),
-                        const Text('Select Your Main Profession',
+                        const Text('Select Your Professions',
                             style: TextStyle(
                                 fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 6),
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
+                        FormField<String>(
                           initialValue: _trade,
-                          decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.work_outline,
-                                  color: AppColors.textSecondary),
-                              hintText: 'Choose your profession'),
-                          items: [
-                            for (final c in fallbackCategories
-                                .where((c) => c.name != 'More'))
-                              DropdownMenuItem(
-                                  value: c.name, child: Text(c.name))
-                          ],
-                          onChanged: (v) => setState(() => _trade = v),
-                          validator: (v) =>
-                              v == null ? 'Choose your profession' : null,
+                          validator: (v) => v == null
+                              ? 'Choose at least one profession to continue.'
+                              : null,
+                          builder: (field) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final c in fallbackCategories.where(
+                                      (c) =>
+                                          referenceTradeNames.contains(c.name)))
+                                    ChoiceChip(
+                                      label: Text(c.name),
+                                      selected: _trade == c.name,
+                                      onSelected: (_) {
+                                        setState(() => _trade = c.name);
+                                        field.didChange(c.name);
+                                      },
+                                    ),
+                                ],
+                              ),
+                              if (field.hasError) ...[
+                                const SizedBox(height: 6),
+                                Text(field.errorText!,
+                                    style: TextStyle(
+                                        color:
+                                            Theme.of(context).colorScheme.error,
+                                        fontSize: 12)),
+                              ],
+                            ],
+                          ),
                         ),
                       ],
                     ]),
@@ -922,8 +957,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
       }
       // Workers land on their dashboard; everyone else on customer home.
       final roles = (profile?['roles'] as List?) ?? const [];
-      final asWorker =
-          roles.contains('worker') && !roles.contains('customer');
+      final asWorker = roles.contains('worker') && !roles.contains('customer');
       await LocalProfile.instance
           .setActiveMode(asWorker ? 'worker' : 'customer');
       if (!mounted) return;
@@ -982,7 +1016,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                             color: AppColors.primary)),
-                    Text('Login to find or offer skilled services',
+                    Text('Login to your Hunar account',
                         style: TextStyle(color: AppColors.textSecondary)),
                   ])),
             ]),
