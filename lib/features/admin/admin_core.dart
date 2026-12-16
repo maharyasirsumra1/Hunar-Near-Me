@@ -16,7 +16,8 @@ import '../../core/data/journey_logic.dart'
         notificationDocShape,
         statusLabel,
         workerApprovable;
-import '../../core/data/notifications.dart' show sendPushBestEffort;
+import '../../core/data/notifications.dart'
+    show NotificationHost, sendPushBestEffort;
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
@@ -1112,7 +1113,14 @@ class AdminNav extends StatelessWidget {
   const AdminNav({super.key, required this.index});
   final int index;
   @override
-  Widget build(BuildContext context) => NavigationBar(
+  // NotificationHost included so Admin also registers its FCM
+  // token and gets live banners (it was only in customer/worker
+  // shells, so admin push/banner never arrived).
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const NotificationHost(),
+          NavigationBar(
         selectedIndex: index,
         backgroundColor: Colors.white,
         indicatorColor: AppColors.tint,
@@ -1133,6 +1141,8 @@ class AdminNav extends StatelessWidget {
           NavigationDestination(
               icon: Icon(Icons.support_agent), label: 'Support'),
           NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
+        ],
+          ),
         ],
       );
 }

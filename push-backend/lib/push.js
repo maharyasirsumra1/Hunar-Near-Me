@@ -90,7 +90,7 @@ function validatePayload(body, senderId) {
     const value = cleanString(body[key], 200);
     if (value) data[key] = value;
   }
-  return { userIds, type, title, body: text, data };
+  return { userIds, type, title, body: text, data, senderId };
 }
 
 /// Collect FCM tokens for the target users from Firestore
@@ -135,7 +135,29 @@ async function pruneDeadTokens(admin, deadByUid) {
 
 /// Send one push to every device of the target users.
 /// `admin` is injectable for tests.
+async function expandAdmins(admin, userIds, senderId) {
+  if (!userIds.includes('__admins__')) return userIds;
+  const out = userIds.filter((id) => id !== '__admins__');
+  try {
+    let pageToken;
+    do {
+      const page = await admin.auth().listUsers(1000, pageToken);
+      for (const u of page.users) {
+        if (u.customClaims && u.customClaims.adminRole && u.uid !== senderId) {
+          out.push(u.uid);
+        }
+      }
+      pageToken = page.pageToken;
+    } while (pageToken);
+  } catch (_) {}
+  return [...new Set(out)];
+}
+
 async function sendPush(admin, payload) {
+  payload = {
+    ...payload,
+    userIds: await expandAdmins(admin, payload.userIds, payload.senderId),
+  };
   const tokenOwners = await collectTokens(admin, payload.userIds);
   const tokens = [...tokenOwners.keys()].slice(0, MAX_TOKENS);
   if (!tokens.length) {
@@ -147,7 +169,10 @@ async function sendPush(admin, payload) {
     data: payload.data,
     android: {
       priority: 'high',
-      notification: { channelId: 'hunar_notifications', sound: 'default' },
+      // No channelId: the app never created a 'hunar_notifications'
+      // channel, and Android silently drops tray notifications
+      // addressed to a nonexistent channel.
+      notification: { sound: 'default' },
     },
     apns: {
       payload: { aps: { sound: 'default', badge: 1 } },
@@ -203,5 +228,6 @@ module.exports = {
   validatePayload,
   collectTokens,
   sendPush,
+  expandAdmins,
   rateLimited,
 };

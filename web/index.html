@@ -74,7 +74,12 @@
         show();
       });
       button.addEventListener('click', function () {
-        if (!deferredPrompt) return;
+        if (!deferredPrompt) {
+          // Chrome only fires beforeinstallprompt when installable
+          // criteria + engagement are met; never leave a dead button.
+          text.textContent = 'Tap the browser menu (three dots), then "Install app" / "Add to Home screen".';
+          return;
+        }
         deferredPrompt.prompt();
         deferredPrompt.userChoice.then(function () { deferredPrompt = null; hide(); });
       });
@@ -86,6 +91,12 @@
       var ua = window.navigator.userAgent;
       var isIos = /iphone|ipad|ipod/i.test(ua);
       var isSafari = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua);
+      var isAndroid = /android/i.test(ua);
+      if (isAndroid && !isStandalone()) {
+        // Show install entry even before Chrome offers the prompt;
+        // beforeinstallprompt (when it fires) makes it one-tap.
+        setTimeout(show, 2500);
+      }
       if (isIos && isSafari && !isStandalone()) {
         button.style.display = 'none';
         text.textContent = 'Tap the Share button, then "Add to Home Screen".';

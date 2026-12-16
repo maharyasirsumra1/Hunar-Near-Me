@@ -102,6 +102,10 @@ Future<void> sendNotification({
   if (!firebaseReady) return;
   final me = FirebaseAuth.instance.currentUser?.uid;
   if (me == null || userId.isEmpty || userId == me) return;
+  // Rules cap title/body; an over-long chat preview was denied and
+  // the notification silently never arrived.
+  title = title.length > 120 ? title.substring(0, 120) : title;
+  body = body.length > 900 ? body.substring(0, 900) : body;
   try {
     await FirebaseFirestore.instance.collection('notifications').add(
           notificationDocShape(
@@ -146,6 +150,8 @@ Future<void> sendNotifications(
   if (me == null) return;
   final targets = userIds.where((id) => id.isNotEmpty && id != me).toSet();
   if (targets.isEmpty) return;
+  title = title.length > 120 ? title.substring(0, 120) : title;
+  body = body.length > 900 ? body.substring(0, 900) : body;
   try {
     final db = FirebaseFirestore.instance;
     // Firestore batches cap at 500 writes; chunk well under it.
@@ -365,12 +371,29 @@ class NotificationService {
       final ref = FirebaseFirestore.instance.collection('users').doc(uid);
       final snap = await ref.get();
       if (!snap.exists) {
-        if (attempt < 5) {
-          _tokenRetry?.cancel();
-          _tokenRetry = Timer(const Duration(seconds: 20),
-              () => _saveToken(attempt: attempt + 1));
+        // Admin accounts may have no users/{uid} profile, so the
+        // token update had nowhere to land and admin push never
+        // arrived. Create a minimal own-profile stub (rules allow
+        // own create with token-matching e-mail), then save token.
+        try {
+          final email = FirebaseAuth.instance.currentUser?.email ?? '';
+          await ref.set({
+            if (email.isNotEmpty) 'email': email,
+            'roles': <String>[],
+            'status': 'active',
+            'fcmToken': token,
+            'fcmTokens': [token],
+            'fcmTokenUpdatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+          return;
+        } catch (_) {
+          if (attempt < 5) {
+            _tokenRetry?.cancel();
+            _tokenRetry = Timer(const Duration(seconds: 20),
+                () => _saveToken(attempt: attempt + 1));
+          }
+          return;
         }
-        return;
       }
       await ref.update({
         'fcmToken': token,

@@ -547,6 +547,16 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   void initState() {
     super.initState();
     if (widget.otherUid.isNotEmpty) _otherUid = widget.otherUid;
+    if (_otherUid.isEmpty) {
+      // Inbox / notification entry passes only the room id; the pair
+      // id is sorted uid_uid, so the other participant is derivable
+      // and the room can still be ensured before any send.
+      final me = FirebaseAuth.instance.currentUser?.uid ?? '';
+      final parts = widget.chatId.split('_');
+      if (parts.length == 2 && parts.contains(me)) {
+        _otherUid = parts.firstWhere((x) => x != me);
+      }
+    }
     if (widget.otherName.isNotEmpty) _otherName = widget.otherName;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _ensureRoom();
@@ -555,7 +565,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   Future<void> _ensureRoom() {
-    if (widget.otherUid.isEmpty) return Future.value();
+    if (_otherUid.isEmpty) return Future.value();
     if (_ensuring && _ensureFuture != null) return _ensureFuture!;
     setState(() {
       _ensuring = true;
@@ -563,7 +573,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     });
     _ensureFuture = ensureChatRoom(
       chatId: widget.chatId,
-      otherUid: widget.otherUid,
+      otherUid: _otherUid,
       otherName: widget.otherName,
       bookingId: widget.bookingId,
       requestId: widget.requestId,
@@ -667,6 +677,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Future<void> _sendReal(Map<String, dynamic> shape, String preview) async {
     final me = _uid!;
+    // Every send path (text/photo/voice/location) ensures the room
+    // first: a message under a not-yet-created room is denied by
+    // participant rules, which read as "photo/voice not sending".
+    await _ensureRoom();
     // Resolve the other participant even if the chat document stream
     // has not delivered yet, so unread counts and the notification
     // are never silently skipped on a fast first message.
@@ -865,6 +879,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   Future<void> _queueMedia(File? file, String type, String name, String mime,
       {int? durationMs, Uint8List? bytes}) async {
     final data = bytes ?? await file!.readAsBytes();
+    if (data.isEmpty) {
+      if (mounted) _snack(context, 'That file was empty. Please try again.');
+      return;
+    }
     final size = data.length;
     if (size > mediaLimitBytes(type)) {
       if (mounted) _snack(context, mediaTooLargeMessage(type));
@@ -887,7 +905,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       // Photos travel as base64 in Firestore (Storage is
       // Blaze-blocked), so shrink any photo to fit instead of
       // failing the upload: resize + JPEG quality steps.
-      if (q.type == 'image' && bytes.length > 650000) {
+      if (q.type == 'image' && bytes.length > 450000) {
         final decoded = img.decodeImage(bytes);
         if (decoded != null) {
           var w = decoded.width > 1280 ? 1280 : decoded.width;
@@ -895,7 +913,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             final resized = img.copyResize(decoded, width: w);
             final jpg = img.encodeJpg(resized, quality: 62);
             bytes = Uint8List.fromList(jpg);
-            if (bytes.length <= 650000 || w <= 480) break;
+            if (bytes.length <= 450000 || w <= 320) break;
             w = (w * 0.75).round();
           }
         }
@@ -907,7 +925,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       // travel as base64 in Firestore (like profile photos), so the
       // receiver can play/view them on any device. Larger files use
       // Firebase Storage when it is enabled.
-      if ((q.type == 'voice' || q.type == 'image') && bytes.length <= 700000) {
+      if ((q.type == 'voice' || q.type == 'image') && bytes.length <= 520000) {
         q.progress = .7;
         mediaData = 'data:${q.mime};base64,${base64Encode(bytes)}';
         url = mediaData;
@@ -930,7 +948,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         mediaUrl: url,
         mediaPath: path,
         mediaName: q.name,
-        mediaSize: q.size,
+        mediaSize: bytes.length,
         mediaMime: q.mime,
         durationMs: q.durationMs,
         clientId: '${DateTime.now().microsecondsSinceEpoch}',
@@ -960,14 +978,20 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         _recording = false;
         _recordSecs = 0;
       });
-      if (path != null && secs >= 1) {
+      final elapsedMs = _recordStart == null
+          ? secs * 1000
+          : DateTime.now().difference(_recordStart!).inMilliseconds;
+      if (path != null && elapsedMs >= 600) {
         // On web stop() returns a blob URL: read its bytes through
         // XFile (File(path) cannot). Native returns a real path.
         final voiceBytes = await XFile(path).readAsBytes();
         await _queueMedia(null, 'voice',
             'voice_${DateTime.now().millisecondsSinceEpoch}.${kIsWeb ? 'webm' : 'm4a'}',
             kIsWeb ? 'audio/webm' : 'audio/mp4',
-            durationMs: secs * 1000, bytes: voiceBytes);
+            durationMs: elapsedMs, bytes: voiceBytes);
+        if (voiceBytes.isEmpty && mounted) {
+          _snack(context, 'Voice note was empty. Please record again.');
+        }
       }
       return;
     }
@@ -986,8 +1010,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     await _rec.start(
         RecordConfig(
             encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
-            bitRate: 24000,
-            sampleRate: 22050),
+            bitRate: 32000,
+            sampleRate: 24000),
         path: path);
     setState(() {
       _recording = true;
@@ -1023,8 +1047,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               ? m.mediaUrl
               : null;
       if (dataUri != null) {
-        await _play
-            .play(BytesSource(base64Decode(dataUri.split(',').last)));
+        // BytesSource needs the mime type: WebM/Opus (web-recorded)
+        // and AAC/M4A (Android-recorded) otherwise fail silently on
+        // the other platform — "voice gaya, awaz nahi aayi".
+        final mime = dataUri.substring(5, dataUri.indexOf(';'));
+        try {
+          await _play.play(BytesSource(
+              base64Decode(dataUri.split(',').last),
+              mimeType: mime));
+        } catch (_) {
+          await _play.play(UrlSource(dataUri));
+        }
       } else if (m.mediaUrl != null && !m.mediaUrl!.startsWith('data:')) {
         await _play.play(UrlSource(m.mediaUrl!));
       } else if (m.localPath != null) {

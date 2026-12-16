@@ -90,6 +90,15 @@ class RequestRepository {
       body: '${d.description} • ${pkr(d.price)}',
       requestId: ref.id,
     );
+    // Admin must also see/know about the request: push backend
+    // expands '__admins__' to accounts with an adminRole claim.
+    sendPushBestEffort(
+      const ['__admins__'],
+      type: 'new_request',
+      title: 'New booking request',
+      body: '${d.category}: ${d.description} • ${pkr(d.price)}',
+      requestId: ref.id,
+    );
     return ref.id;
   }
 
