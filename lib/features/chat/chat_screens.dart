@@ -14,7 +14,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -689,10 +691,15 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     // rules; the summary update afterwards is best-effort.
     var created = false;
     Object? lastError;
+    // Legacy-compatible shape FIRST (v5.1.30): it is valid under
+    // both the older deployed rules and the updated rules, so the
+    // first write succeeds instead of being denied and leaving the
+    // bubble stuck on the pending clock. Ticks/delete lists and
+    // the media data URI are all in the legacy shape.
     for (final attemptShape in [
-      fullShape,
       legacyMessageDocShape(fullShape),
       minimalMessageDocShape(fullShape),
+      fullShape,
     ]) {
       try {
         // Dedupe check is best-effort: reading a not-yet-existing
@@ -719,6 +726,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         lastError = e;
         if (e.code != 'permission-denied') rethrow;
         // Older deployed rules rejected this shape; try the next.
+      } on TimeoutException catch (e) {
+        // A hung write must not block the fallback shapes: the same
+        // document id is reused, so a late ack cannot duplicate.
+        lastError = e;
       }
     }
     if (lastError != null) throw lastError;
@@ -809,26 +820,31 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   // ---- media ----
   Future<void> _pickImage(ImageSource source) async {
+    // Bytes, not File(path): on web the picker path is a blob URL
+    // and File() cannot read it (photo send silently failed).
     final picked = await ImagePicker()
         .pickImage(source: source, imageQuality: 72, maxWidth: 1600);
     if (picked == null) return;
-    final f = File(picked.path);
-    await _queueMedia(f, 'image', picked.name, 'image/jpeg');
+    await _queueMedia(null, 'image', picked.name, 'image/jpeg',
+        bytes: await picked.readAsBytes());
   }
 
   Future<void> _pickVideo() async {
     final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
     if (picked == null) return;
-    await _queueMedia(File(picked.path), 'video', picked.name, 'video/mp4');
+    await _queueMedia(null, 'video', picked.name, 'video/mp4',
+        bytes: await picked.readAsBytes());
   }
 
   Future<void> _pickDocument() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'zip'],
+      withData: true, // web has no file path; bytes always work
     );
+    final pickedBytes = result?.files.single.bytes;
     final path = result?.files.single.path;
-    if (path == null) return;
+    if (pickedBytes == null && path == null) return;
     final name = result!.files.single.name;
     final ext = name.split('.').last.toLowerCase();
     final mime = switch (ext) {
@@ -842,7 +858,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       'zip' => 'application/zip',
       _ => 'text/plain',
     };
-    await _queueMedia(File(path), 'document', name, mime);
+    await _queueMedia(path == null ? null : File(path), 'document', name, mime,
+        bytes: pickedBytes);
   }
 
   Future<void> _queueMedia(File? file, String type, String name, String mime,
@@ -866,7 +883,23 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       q.progress = 0;
     });
     try {
-      final bytes = q.bytes ?? await q.file!.readAsBytes();
+      var bytes = q.bytes ?? await q.file!.readAsBytes();
+      // Photos travel as base64 in Firestore (Storage is
+      // Blaze-blocked), so shrink any photo to fit instead of
+      // failing the upload: resize + JPEG quality steps.
+      if (q.type == 'image' && bytes.length > 650000) {
+        final decoded = img.decodeImage(bytes);
+        if (decoded != null) {
+          var w = decoded.width > 1280 ? 1280 : decoded.width;
+          while (true) {
+            final resized = img.copyResize(decoded, width: w);
+            final jpg = img.encodeJpg(resized, quality: 62);
+            bytes = Uint8List.fromList(jpg);
+            if (bytes.length <= 650000 || w <= 480) break;
+            w = (w * 0.75).round();
+          }
+        }
+      }
       String? url;
       String? path;
       String? mediaData;
@@ -888,7 +921,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             setState(
                 () => q.progress = snap.bytesTransferred / snap.totalBytes);
         });
-        await q.task;
+        await q.task!.timeout(const Duration(seconds: 45));
         url = await ref.getDownloadURL();
       }
       final shape = messageDocShape(
@@ -928,9 +961,13 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         _recordSecs = 0;
       });
       if (path != null && secs >= 1) {
-        await _queueMedia(File(path), 'voice',
-            'voice_${DateTime.now().millisecondsSinceEpoch}.m4a', 'audio/mp4',
-            durationMs: secs * 1000);
+        // On web stop() returns a blob URL: read its bytes through
+        // XFile (File(path) cannot). Native returns a real path.
+        final voiceBytes = await XFile(path).readAsBytes();
+        await _queueMedia(null, 'voice',
+            'voice_${DateTime.now().millisecondsSinceEpoch}.${kIsWeb ? 'webm' : 'm4a'}',
+            kIsWeb ? 'audio/webm' : 'audio/mp4',
+            durationMs: secs * 1000, bytes: voiceBytes);
       }
       return;
     }
@@ -940,12 +977,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       }
       return;
     }
-    final dir = await getTemporaryDirectory();
-    final path =
-        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    // getTemporaryDirectory throws on web; the web recorder takes
+    // an empty path and returns a blob URL. Opus/WebM on web,
+    // AAC/M4A on Android — both play back via BytesSource.
+    final path = kIsWeb
+        ? ''
+        : '${(await getTemporaryDirectory()).path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
     await _rec.start(
-        const RecordConfig(
-            encoder: AudioEncoder.aacLc, bitRate: 24000, sampleRate: 22050),
+        RecordConfig(
+            encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
+            bitRate: 24000,
+            sampleRate: 22050),
         path: path);
     setState(() {
       _recording = true;
@@ -1274,11 +1316,28 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Future<void> _deleteForEveryone(_Msg m) async {
     try {
-      await _chatRef.collection('messages').doc(m.id).update({
-        'deletedForEveryone': true,
-        'text': '',
-        'mediaUrl': FieldValue.delete(),
-      });
+      // Clear every media pointer (incl. base64 payload) so a
+      // deleted photo/voice cannot resurface; legacy fallback for
+      // older deployed rules that reject the new field names.
+      try {
+        await _chatRef.collection('messages').doc(m.id).update({
+          'deletedForEveryone': true,
+          'isDeletedForEveryone': true,
+          'text': '',
+          'mediaUrl': '',
+          'audioUrl': '',
+          'mediaData': '',
+          'mediaPath': '',
+          'mediaName': '',
+        });
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        await _chatRef.collection('messages').doc(m.id).update({
+          'deletedForEveryone': true,
+          'text': '',
+          'mediaUrl': '',
+        });
+      }
       await _chatRef.update({'lastMessage': 'This message was deleted'});
     } catch (e) {
       if (mounted) _snack(context, chatErrorMessage(e));
@@ -1368,7 +1427,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       );
       final ref = _db.collection('chats').doc(picked);
       await ref.collection('messages').add({
-        ...shape,
+        ...legacyMessageDocShape(shape),
         'createdAt': FieldValue.serverTimestamp(),
       });
       final data = (await ref.get()).data() ?? const {};
@@ -1685,8 +1744,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
             _otherPhotoTried = true;
             _db.collection('workers').doc(_otherUid).get().then((w) {
               final wp = w.data()?['photoData'] as String?;
-              if (wp != null && wp.isNotEmpty && mounted) {
-                setState(() => _otherPhoto = wp);
+              final wn = (w.data()?['name'] ?? w.data()?['fullName'])
+                  as String?;
+              if (mounted) {
+                setState(() {
+                  if (wp != null && wp.isNotEmpty) _otherPhoto = wp;
+                  if ((_otherName.isEmpty || _otherName == 'Chat') &&
+                      wn != null &&
+                      wn.isNotEmpty) {
+                    _otherName = wn;
+                  }
+                });
               }
             }).catchError((_) {});
           }
