@@ -92,10 +92,10 @@
       var isIos = /iphone|ipad|ipod/i.test(ua);
       var isSafari = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua);
       var isAndroid = /android/i.test(ua);
-      if (isAndroid && !isStandalone()) {
+      if (!isStandalone()) {
         // Show install entry even before Chrome offers the prompt;
         // beforeinstallprompt (when it fires) makes it one-tap.
-        setTimeout(show, 2500);
+        show();
       }
       if (isIos && isSafari && !isStandalone()) {
         button.style.display = 'none';
