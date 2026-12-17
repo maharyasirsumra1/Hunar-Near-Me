@@ -629,7 +629,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     }
     _markingRead = true;
     try {
-      await _chatRef.update({'unreadCounts.$me': 0});
+      // Receipts first and independently: if the unread-count update
+      // is denied (legacy room shape), blue ticks must still move.
       final msgs = await _chatRef
           .collection('messages')
           .orderBy('createdAt', descending: true)
@@ -651,6 +652,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         }
       }
       if (dirty) await batch.commit();
+      _chatRef.update({'unreadCounts.$me': 0}).catchError((_) {});
       if (latestIncomingId.isNotEmpty) {
         _lastMarkedMessageId = latestIncomingId;
       }
@@ -1841,7 +1843,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Widget _messagesStream() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: _chatRef.collection('messages').orderBy('createdAt').snapshots(),
+      stream: _chatRef
+          .collection('messages')
+          .orderBy('createdAt')
+          .limitToLast(120)
+          .snapshots(),
       builder: (context, snap) {
         if (snap.hasError) {
           logLoadError('chat messages', snap.error!);
@@ -1885,7 +1891,9 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               hasServerTimestamp: ts is Timestamp,
               deliveredTo: (m['deliveredTo'] as List?) ?? const [],
               readBy: (m['readBy'] as List?) ?? const [],
-              otherUid: _otherUid,
+              otherUid: _otherUid.isNotEmpty
+                  ? _otherUid
+                  : (m['receiverId'] as String? ?? ''),
             ),
             raw: m,
           );

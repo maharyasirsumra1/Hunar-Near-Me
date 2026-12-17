@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,7 +36,7 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 1600), () {
+    Timer(const Duration(milliseconds: 700), () {
       if (mounted) setState(() => _splashDone = true);
     });
     _initializeFirebase();
@@ -57,6 +58,14 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
               )
             : null,
       ).timeout(const Duration(seconds: 15));
+      // Offline cache: screens open instantly from device cache and
+      // refresh in background instead of 5-minute loading spinners.
+      try {
+        FirebaseFirestore.instance.settings = const Settings(
+          persistenceEnabled: true,
+          cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+        );
+      } catch (_) {}
       AppConfig.firebaseReady = true;
       // The splash already read the on-device branding; re-read it
       // now so the live logo/app name stream starts.
